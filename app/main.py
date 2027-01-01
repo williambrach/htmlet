@@ -160,9 +160,8 @@ def _reject_oversized_content_length(request: Request) -> None:
 
 
 async def _read_body_capped(request: Request, cap: int | None = None) -> bytes:
-    return await read_body_capped(
-        request, settings.max_upload_bytes if cap is None else cap
-    )
+    limit = settings.max_upload_bytes if cap is None else cap
+    return await read_body_capped(request, limit)
 
 
 def _with_capped_body(request: Request, cap: int) -> Request:
@@ -200,9 +199,12 @@ def _body_has_password(content_type: str, data: bytes) -> bool:
     names: list[str] = []
     if media_type == "application/x-www-form-urlencoded":
         if start[:1] != b"<":
-            names = [name for name, _ in parse_qsl(data.decode("latin-1"), True)]
-        elif _APPENDED_PASSWORD.search(data, max(data.rfind(b"</"), 0)):
-            return True
+            fields = parse_qsl(data.decode("latin-1"), True)
+            names = [name for name, _ in fields]
+        else:
+            last_closing_tag = max(data.rfind(b"</"), 0)
+            if _APPENDED_PASSWORD.search(data, last_closing_tag):
+                return True
     # curl -d labels JSON as a form unless told otherwise.
     if start[:1] == b"{" or media_type == "application/json":
         try:
@@ -258,10 +260,10 @@ async def _extract_upload(request: Request) -> tuple[bytes, str | None, str | No
         if _body_has_password(content_type, data):
             raise HTTPException(400, _PASSWORD_PLACE)
 
-    slug = (
-        payload_slug or request.query_params.get("slug") or request.headers.get("slug")
-    )
-    slug = slug.strip() if isinstance(slug, str) and slug.strip() else None
+    query_slug = request.query_params.get("slug")
+    header_slug = request.headers.get("slug")
+    raw_slug = payload_slug or query_slug or header_slug or ""
+    slug = raw_slug.strip() or None
     return data, slug, password
 
 
@@ -310,9 +312,10 @@ async def _extract_login_key(request: Request) -> str | None:
 
 
 def _set_session_cookie(response: Response, request: Request) -> None:
+    token = make_session_token(time.time())
     response.set_cookie(
         SESSION_COOKIE,
-        make_session_token(time.time()),
+        token,
         max_age=settings.session_max_age,
         httponly=True,
         samesite="strict",
@@ -354,7 +357,8 @@ def page_password_hash(raw: str | None) -> str | None:
         return None
     require_keyed_instance()
     with password_errors():
-        return passwords.hash_password(passwords.clean_password(raw))
+        password = passwords.clean_password(raw)
+        return passwords.hash_password(password)
 
 
 # Hashing is slow and can queue for a free scrypt slot. It gets its own few threads,
@@ -482,7 +486,8 @@ def _to_page(request: Request, slug: str, status: int) -> Response:
 def _form_password(raw: bytes) -> str:
     """The password field of the unlock form, or "" (which never matches)."""
     try:
-        return parse_qs(raw.decode("utf-8")).get("password", [""])[0]
+        fields = parse_qs(raw.decode("utf-8"))
+        return fields.get("password", [""])[0]
     except UnicodeDecodeError:
         return ""
 
@@ -508,9 +513,8 @@ async def unlock(slug: str, request: Request) -> Response:
         message = f"Too many attempts. Try again in {wait} seconds."
         return unlock_page(slug, 429, message, retry_after=wait, query=query)
     try:
-        matches = await _in_hash_thread(
-            passwords.verify_password, _form_password(raw), stored
-        )
+        password = _form_password(raw)
+        matches = await _in_hash_thread(passwords.verify_password, password, stored)
     except passwords.PasswordBusy:
         passwords.attempts.refund(client)
         message = "The server is busy. Try again in a moment."
@@ -541,7 +545,8 @@ async def upload(request: Request) -> UploadResult:
     try:
         if slug:
             # Storage does blocking disk I/O; run it off the event loop.
-            if not await run_in_threadpool(storage.save_new, slug, data, password_hash):
+            saved = await run_in_threadpool(storage.save_new, slug, data, password_hash)
+            if not saved:
                 raise HTTPException(409, f"slug '{slug}' already exists")
             final = slug
         else:
@@ -601,7 +606,8 @@ async def _read_new_password(request: Request) -> str:
 async def _change_password(
     slug: str, request: Request, password_hash: str | None
 ) -> PagePassword:
-    if not await run_in_threadpool(storage.set_password, slug, password_hash):
+    changed = await run_in_threadpool(storage.set_password, slug, password_hash)
+    if not changed:
         raise HTTPException(404, "not found")
     return PagePassword(
         slug=slug, url=_url(request, slug), protected=password_hash is not None
@@ -676,7 +682,8 @@ TraceRepo = Annotated[RepoName, Query(description="Repository, e.g. 'owner/name'
 def _trace_body_schema() -> dict:
     """TraceUpload's JSON schema with the step schema inlined, for /api/docs."""
     schema = TraceUpload.model_json_schema()
-    schema["properties"]["steps"]["items"] = schema.pop("$defs")["TraceStep"]
+    definitions = schema.pop("$defs")
+    schema["properties"]["steps"]["items"] = definitions["TraceStep"]
     return schema
 
 
@@ -969,7 +976,8 @@ def publish_split(
     """
     with _tool_errors():
         page = split.render(receipt, finished_link)
-        return _publish(page, slug or split.new_slug(receipt.title), overwrite)
+        page_slug = slug or split.new_slug(receipt.title)
+        return _publish(page, page_slug, overwrite)
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
@@ -987,7 +995,8 @@ def list_pages(
     if folder is None:
         return _file_list(base, limit, offset)
     with _tool_errors():
-        slugs = folder_routes.required_folder(validate_slug(folder)).pages
+        folder_slug = validate_slug(folder)
+        slugs = folder_routes.required_folder(folder_slug).pages
     found = [file for slug in slugs if (file := storage.find_file(slug))]
     page = found[offset : offset + limit]
     return FileList(
@@ -1072,7 +1081,9 @@ def create_folder(
     Anyone with the url can open the folder and see the names of its pages.
     """
     with _tool_errors():
-        return _folder_info(folder_routes.new_folder(folder, get_http_request()))
+        request = get_http_request()
+        entry = folder_routes.new_folder(folder, request)
+        return _folder_info(entry)
 
 
 # Destructive because the page leaves the folder it was in.
@@ -1093,18 +1104,18 @@ def add_to_folder(folder: FolderArg, slug: SlugArg) -> FolderInfo:
     password still asks for it.
     """
     with _tool_errors():
-        return _folder_info(
-            folder_routes.add_folder_page(folder, slug, get_http_request())
-        )
+        request = get_http_request()
+        entry = folder_routes.add_folder_page(folder, slug, request)
+        return _folder_info(entry)
 
 
 @mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
 def remove_from_folder(folder: FolderArg, slug: SlugArg) -> FolderInfo:
     """Take a page out of a folder. The page itself stays published at its URL."""
     with _tool_errors():
-        return _folder_info(
-            folder_routes.remove_folder_page(folder, slug, get_http_request())
-        )
+        request = get_http_request()
+        entry = folder_routes.remove_folder_page(folder, slug, request)
+        return _folder_info(entry)
 
 
 @mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
@@ -1176,7 +1187,7 @@ def get_trace(
 def serve(name: str, request: Request) -> Response:
     # Both /html-1 and /html-1.html resolve to the same page (.html is canonical
     # on disk; the bare slug is the canonical URL returned by uploads).
-    slug = name[:-5] if name.endswith(".html") else name
+    slug = name.removesuffix(".html")
     if not is_valid_slug(slug):
         raise HTTPException(404, "not found")
     # Eager read (file is <= MAX_UPLOAD_BYTES): avoids a lazy-open window where a

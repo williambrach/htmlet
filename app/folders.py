@@ -48,16 +48,17 @@ def create(slug: str) -> bool:
 
 def get(slug: str) -> Folder | None:
     with _connect() as db:
-        if not db.execute("SELECT 1 FROM folders WHERE slug = ?", (slug,)).fetchone():
+        folder_row = db.execute(
+            "SELECT 1 FROM folders WHERE slug = ?", (slug,)
+        ).fetchone()
+        if not folder_row:
             return None
-        pages = [
-            row[0]
-            for row in db.execute(
-                "SELECT page_slug FROM folder_pages WHERE folder_slug = ? "
-                "ORDER BY page_slug",
-                (slug,),
-            )
-        ]
+        page_rows = db.execute(
+            "SELECT page_slug FROM folder_pages WHERE folder_slug = ? "
+            "ORDER BY page_slug",
+            (slug,),
+        )
+        pages = [row[0] for row in page_rows]
     return Folder(slug, pages)
 
 
@@ -84,9 +85,10 @@ def delete(slug: str) -> bool:
 
 def assign(folder_slug: str, page_slug: str) -> bool:
     with _connect() as db:
-        if not db.execute(
+        folder_row = db.execute(
             "SELECT 1 FROM folders WHERE slug = ?", (folder_slug,)
-        ).fetchone():
+        ).fetchone()
+        if not folder_row:
             return False
         db.execute(
             "INSERT INTO folder_pages(page_slug, folder_slug) VALUES (?, ?) "

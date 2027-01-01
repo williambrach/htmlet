@@ -37,7 +37,9 @@ class StoredTrace:
 def trace_id(meta: TraceMeta) -> str:
     """Pushing the same session from the same branch again replaces its trace."""
     identity = [meta.repo.lower(), meta.branch, meta.agent, meta.session_id]
-    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
+    identity_json = json.dumps(identity)
+    digest = hashlib.sha256(identity_json.encode()).hexdigest()
+    return digest[:16]
 
 
 def _path_for(id_: str) -> Path | None:
@@ -57,20 +59,19 @@ def save(upload: TraceUpload) -> StoredTrace:
     """
     id_ = trace_id(upload)
     existing = get(id_)
-    if (
-        existing is None
-        and sum(1 for _ in _dir().glob("*.jsonl")) >= settings.max_files
-    ):
-        raise storage.StorageFull(f"trace limit reached ({settings.max_files})")
+    if existing is None:
+        trace_count = sum(1 for _ in _dir().glob("*.jsonl"))
+        if trace_count >= settings.max_files:
+            raise storage.StorageFull(f"trace limit reached ({settings.max_files})")
     meta = TraceMeta.model_validate(upload.model_dump(exclude={"steps"}))
     if meta.pr is None and existing is not None:
         meta.pr = existing.meta.pr
     header = {**meta.model_dump(), "step_count": len(upload.steps)}
     lines = [json.dumps(header), *(step.model_dump_json() for step in upload.steps)]
     _dir().mkdir(exist_ok=True)
-    stat = storage.write_atomic(
-        _dir() / f"{id_}.jsonl", ("\n".join(lines) + "\n").encode("utf-8")
-    )
+    path = _dir() / f"{id_}.jsonl"
+    content = ("\n".join(lines) + "\n").encode("utf-8")
+    stat = storage.write_atomic(path, content)
     return StoredTrace(id_, meta, len(upload.steps), stat.st_size, stat.st_mtime)
 
 
@@ -109,9 +110,9 @@ def find(
             return False
         if pr is None and branch is None:
             return True
-        return (pr is not None and meta.pr == pr) or (
-            branch is not None and meta.branch == branch
-        )
+        same_pr = pr is not None and meta.pr == pr
+        same_branch = branch is not None and meta.branch == branch
+        return same_pr or same_branch
 
     stored = (_read_header(path) for path in _dir().glob("*.jsonl"))
     found = [trace for trace in stored if trace and matches(trace.meta)]
@@ -144,7 +145,8 @@ def read_steps(
             if conversation_only and step.role not in ("user", "assistant"):
                 continue
             chars += len(step.model_dump_json())
-            if page and (len(page) == limit or chars > PAGE_CHARS):
+            page_is_full = len(page) == limit or chars > PAGE_CHARS
+            if page and page_is_full:
                 return page, step.index
             page.append(step)
     except FileNotFoundError:

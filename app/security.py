@@ -90,12 +90,9 @@ def validate_read_key(key: str) -> bool:
 
 
 def _header_key(request: Request) -> str:
-    return (
-        _presented_key(
-            request.headers.get("x-api-key"), request.headers.get("authorization")
-        )
-        or ""
-    )
+    x_api_key = request.headers.get("x-api-key")
+    authorization = request.headers.get("authorization")
+    return _presented_key(x_api_key, authorization) or ""
 
 
 def header_key_ok(request: Request) -> bool:
@@ -152,8 +149,10 @@ def _sign(payload: str) -> str:
 
 def make_session_token(now: float) -> str:
     claims = {"iat": int(now)}
-    payload = _b64e(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
-    return f"{payload}.{_sign(payload)}"
+    claims_json = json.dumps(claims, separators=(",", ":"))
+    payload = _b64e(claims_json.encode("utf-8"))
+    signature = _sign(payload)
+    return f"{payload}.{signature}"
 
 
 def verify_session_token(token: str, now: float | None = None) -> bool:

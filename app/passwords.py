@@ -78,38 +78,42 @@ def _b64e(raw: bytes) -> str:
 
 
 def _b64d(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    padding = "=" * (-len(text) % 4)  # re-add the '=' padding stripped by _b64e
+    return base64.urlsafe_b64decode(text + padding)
 
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    return f"{_PREFIX}{_b64e(salt)}${_b64e(_scrypt(password, salt))}"
+    digest = _scrypt(password, salt)
+    return f"{_PREFIX}{_b64e(salt)}${_b64e(digest)}"
 
 
 def verify_password(password: str, stored: str) -> bool:
     match = _HASH_RE.fullmatch(stored)
     if match is None or len(password) > _MAX_RAW_LENGTH:
         return False
-    salt, digest = match.groups()
-    return hmac.compare_digest(_scrypt(password, _b64d(salt)), _b64d(digest))
+    encoded_salt, encoded_digest = match.groups()
+    salt = _b64d(encoded_salt)
+    presented_digest = _scrypt(password, salt)
+    stored_digest = _b64d(encoded_digest)
+    return hmac.compare_digest(presented_digest, stored_digest)
 
 
 # --- unlock tokens -------------------------------------------------------- #
 def _sign(slug: str, iat: str, stored: str) -> bytes:
     # The hash is part of the key: a new password kills old cookies, and they stay
     # unforgeable even when session_secret is guessable.
-    key = hmac.new(
-        settings.session_secret,
-        b"htmlet-page::" + stored.encode("utf-8", "surrogatepass"),
-        hashlib.sha256,
-    ).digest()
+    key_material = b"htmlet-page::" + stored.encode("utf-8", "surrogatepass")
+    key = hmac.new(settings.session_secret, key_material, hashlib.sha256).digest()
     message = f"{slug}\n{iat}".encode("utf-8", "surrogatepass")
-    return _b64e(hmac.new(key, message, hashlib.sha256).digest()).encode("ascii")
+    signature = hmac.new(key, message, hashlib.sha256).digest()
+    return _b64e(signature).encode("ascii")
 
 
 def make_unlock_token(slug: str, stored: str, now: float) -> str:
     iat = str(int(now))
-    return f"{iat}.{_sign(slug, iat, stored).decode('ascii')}"
+    signature = _sign(slug, iat, stored).decode("ascii")
+    return f"{iat}.{signature}"
 
 
 def unlock_token_valid(token: str, slug: str, stored: str, now: float) -> bool:
@@ -146,7 +150,9 @@ class AttemptLimiter:
             hits = [t for t in self._hits.get(key, ()) if now - t < self._window]
             wait = 0
             if len(hits) >= self._limit:
-                wait = max(1, math.ceil(self._window - (now - hits[0])))
+                oldest_age = now - hits[0]
+                seconds_left = self._window - oldest_age
+                wait = max(1, math.ceil(seconds_left))
             else:
                 hits.append(now)
             self._hits[key] = hits

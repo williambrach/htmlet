@@ -29,14 +29,13 @@ def folder_entry(request: Request, folder: folders.Folder) -> FolderEntry:
     for slug in folder.pages:
         page = storage.find_file(slug)
         if page is not None:
-            pages.append(
-                FileRef(
-                    slug=slug,
-                    url=f"{base}/{slug}",
-                    size=page.size,
-                    protected=page.protected,
-                )
+            page_ref = FileRef(
+                slug=slug,
+                url=f"{base}/{slug}",
+                size=page.size,
+                protected=page.protected,
             )
+            pages.append(page_ref)
     return FolderEntry(slug=folder.slug, url=f"{base}/f/{folder.slug}", pages=pages)
 
 
@@ -74,7 +73,8 @@ def new_folder(slug: str, request: Request) -> FolderEntry:
     validate_slug(slug)
     if not folders.create(slug):
         raise HTTPException(409, f"folder '{slug}' already exists")
-    return folder_entry(request, folders.Folder(slug, []))
+    empty_folder = folders.Folder(slug, [])
+    return folder_entry(request, empty_folder)
 
 
 @api.get("")
@@ -130,9 +130,9 @@ def serve_folder(slug: str) -> HTMLResponse:
     )
     if not items:
         items = '<li class="empty">No pages in this folder yet.</li>'
+    template = _TEMPLATE.read_text(encoding="utf-8")
     content = (
-        _TEMPLATE.read_text(encoding="utf-8")
-        .replace("{{FOLDER}}", escape(slug))
+        template.replace("{{FOLDER}}", escape(slug))
         .replace("{{COUNT}}", str(len(pages)))
         .replace("{{PAGES}}", items)
     )

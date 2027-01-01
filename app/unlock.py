@@ -43,17 +43,19 @@ def unlock_page(
     """
     nonce = secrets.token_urlsafe(16)
     alert = f'<p class="err" role="alert">{html.escape(message)}</p>' if message else ""
+    action_url = f"/api/unlock/{quote(slug, safe='')}{query}"
     values = {
         "slug": html.escape(slug),
-        "action": html.escape(f"/api/unlock/{quote(slug, safe='')}{query}"),
+        "action": html.escape(action_url),
         "message": alert,
         "nonce": nonce,
     }
+    template = _TEMPLATE.read_text(encoding="utf-8")
     # One pass, so a value that looks like a placeholder is left as it is.
     content = re.sub(
         r"\{\{(slug|action|message|nonce)\}\}",
         lambda match: values[match[1]],
-        _TEMPLATE.read_text(encoding="utf-8"),
+        template,
     )
     headers = {
         "Cache-Control": "no-store",
@@ -83,9 +85,10 @@ def is_unlocked(request: Request, slug: str, stored: str) -> bool:
 def set_unlock_cookie(
     response: Response, request: Request, slug: str, stored: str
 ) -> None:
+    token = passwords.make_unlock_token(slug, stored, time.time())
     response.set_cookie(
         UNLOCK_COOKIE,
-        passwords.make_unlock_token(slug, stored, time.time()),
+        token,
         max_age=settings.session_max_age,
         httponly=True,
         # Not strict, so a link followed from a chat app opens without asking again.
@@ -110,4 +113,5 @@ def client_key(request: Request) -> str:
     if address.ipv4_mapped:
         return str(address.ipv4_mapped)
     # Rebuilt from the number to drop a zone id ("%en0").
-    return str(ipaddress.ip_network((int(address), 64), strict=False))
+    network = ipaddress.ip_network((int(address), 64), strict=False)
+    return str(network)
