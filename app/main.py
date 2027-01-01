@@ -391,8 +391,11 @@ async def _hash_if_sent(password: str | None) -> str | None:
 # --------------------------------------------------------------------------- #
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def index() -> HTMLResponse:
+    template = _TEMPLATE.read_text(encoding="utf-8")
+    # The stats page offers links with a utm_source only if their opens are counted.
+    utm = "on" if settings.analytics_utm else "off"
     return HTMLResponse(
-        _TEMPLATE.read_text(encoding="utf-8"),
+        template.replace("{{UTM}}", utm),
         headers={
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",

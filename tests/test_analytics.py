@@ -229,6 +229,20 @@ def test_utm_source(
     assert stats(page)["utm_sources"] == ([{"name": kept, "opens": 1}] if kept else [])
 
 
+@pytest.mark.parametrize(("counted", "flag"), [(True, "on"), (False, "off")])
+def test_web_ui_knows_whether_utm_source_counts(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    counted: bool,
+    flag: str,
+) -> None:
+    monkeypatch.setattr(settings, "analytics_utm", counted)
+    html = client.get("/").text
+    assert f'<body data-utm="{flag}">' in html
+    assert "{{" not in html
+
+
 @pytest.mark.parametrize(
     ("value", "on"),
     [(None, True), ("", True), ("true", True), ("false", False), ("0", False)],

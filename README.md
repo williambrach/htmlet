@@ -26,8 +26,8 @@ pages persist in the `htmlet-data` Docker volume (created automatically).
 ## Use
 
 **Web UI** — open the site, sign in with your key, drop an `.html` file, get the
-live URL. The page list lets you replace or delete pages, set passwords and see
-[how often they were opened](#see-who-opens-a-page).
+live URL. The **•••** menu beside a page lets you replace or delete it and set a
+password. The number beside it shows [how often it was opened](#see-who-opens-a-page).
 Create a folder, select it beside each page, then copy its public `/f/<folder>`
 link. Visitors can search and open pages from that link. Deleting a folder leaves
 its pages and individual URLs intact.
@@ -139,8 +139,8 @@ mkdir -p ~/.claude/skills/htmlet-split && curl -fsSL https://raw.githubuserconte
 A page with a password shows an unlock form first. Passwords are 8 to 256
 characters. Replacing the page keeps its password.
 
-**Web UI** — fill in the password field when you publish, or use **Password** in
-the page list to set, change or remove it.
+**Web UI** — fill in the password field when you publish, or open the **•••** menu
+beside a page to set, change or remove it.
 
 **curl and CLI** (`client/htmlet.py` reads `HTMLET_SERVER` and `HTMLET_KEY`)
 
