@@ -1,9 +1,15 @@
-"""Folders together with page passwords, READ_KEYS and the body limit."""
+"""Folders together with page passwords, READ_KEYS, the body limit and parallel changes."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
+
+from app import folders
 
 from .conftest import AUTH, BASE_URL, READ_AUTH
 
@@ -82,3 +88,56 @@ def test_bad_folder_body_explains_itself(client: TestClient, body: bytes) -> Non
 
 def test_folder_prefix_is_reserved(client: TestClient) -> None:
     assert client.put("/api/files/f", content=b"x", headers=AUTH).status_code == 400
+
+
+def test_page_deleted_while_it_is_added_leaves_nothing_behind(
+    folder: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise a later page with that name would show up in the public folder."""
+    assign = folders.assign
+
+    def delete_then_assign(slug: str, page: str) -> bool:
+        folder.delete(f"/api/files/{page}", headers=AUTH).raise_for_status()
+        return assign(slug, page)
+
+    monkeypatch.setattr(folders, "assign", delete_then_assign)
+    response = folder.put("/api/folders/team/pages/open", headers=AUTH)
+    assert response.status_code == 404
+
+    folder.put("/api/files/open", content=b"new", headers=AUTH).raise_for_status()
+    assert 'href="/open"' not in folder.get("/f/team").text
+
+
+def test_listing_survives_a_folder_made_meanwhile(
+    folder: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect = folders._connect
+
+    class Interrupted:
+        """A connection where someone else adds a folder before the second query."""
+
+        def __init__(self, db: Any) -> None:  # noqa: ANN401
+            self.db = db
+            self.queries = 0
+
+        def execute(self, *args: Any) -> Any:  # noqa: ANN401
+            self.queries += 1
+            if self.queries == 2:
+                with connect() as other:
+                    other.execute("INSERT INTO folders VALUES ('late')")
+                    other.execute("INSERT INTO folder_pages VALUES ('page', 'late')")
+            return self.db.execute(*args)
+
+    @contextmanager
+    def interrupted() -> Iterator[Interrupted]:
+        with connect() as db:
+            yield Interrupted(db)
+
+    monkeypatch.setattr(folders, "_connect", interrupted)
+    assert folders.list_all() == [folders.Folder("team", ["open", "secret"])]
+
+
+def test_empty_folders_are_listed_in_order(client: TestClient) -> None:
+    for slug in ("b", "a"):
+        client.post("/api/folders", json={"slug": slug}, headers=AUTH)
+    assert folders.list_all() == [folders.Folder("a", []), folders.Folder("b", [])]

@@ -62,15 +62,18 @@ def get(slug: str) -> Folder | None:
 
 
 def list_all() -> list[Folder]:
+    # One query, so that a change made meanwhile is either seen in full or not at all.
     with _connect() as db:
-        slugs = [row[0] for row in db.execute("SELECT slug FROM folders ORDER BY slug")]
         rows = db.execute(
-            "SELECT folder_slug, page_slug FROM folder_pages ORDER BY page_slug"
+            "SELECT slug, page_slug FROM folders "
+            "LEFT JOIN folder_pages ON folder_slug = slug ORDER BY slug, page_slug"
         ).fetchall()
-    pages: dict[str, list[str]] = {slug: [] for slug in slugs}
-    for folder_slug, page_slug in rows:
-        pages[folder_slug].append(page_slug)
-    return [Folder(slug, pages[slug]) for slug in slugs]
+    pages: dict[str, list[str]] = {}
+    for slug, page_slug in rows:
+        in_folder = pages.setdefault(slug, [])
+        if page_slug is not None:  # None: the folder is empty
+            in_folder.append(page_slug)
+    return [Folder(slug, in_folder) for slug, in_folder in pages.items()]
 
 
 def delete(slug: str) -> bool:

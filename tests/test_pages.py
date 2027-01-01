@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from xml.etree import ElementTree
 
 import pytest
 import yaml
@@ -84,3 +85,20 @@ def test_bundled_skill_has_valid_frontmatter(client: TestClient) -> None:
     """Agents skip a skill whose YAML header doesn't parse, e.g. for a stray colon."""
     header = client.get("/skill.md").text.split("---")[1]
     assert set(yaml.safe_load(header)) == {"name", "description"}
+
+
+def test_favicon_is_a_valid_image(client: TestClient) -> None:
+    """Browsers show nothing at all for an SVG that isn't well-formed XML."""
+    root = ElementTree.fromstring(client.get("/favicon.svg").content)
+    assert root.tag == "{http://www.w3.org/2000/svg}svg"
+
+
+def test_browsers_check_for_a_newer_ui_script(client: TestClient) -> None:
+    """A cached script from the last release may not fit the new page."""
+    script = client.get("/static/index.js")
+    assert script.headers["cache-control"] == "no-cache"
+
+    cached = {"If-None-Match": script.headers["etag"]}
+    unchanged = client.get("/static/index.js", headers=cached)
+    assert unchanged.status_code == 304
+    assert unchanged.headers["cache-control"] == "no-cache"
