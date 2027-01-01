@@ -17,8 +17,10 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
+from app import traces
 from app.config import Settings
 from app.main import _mcp_auth
+from app.models import MAX_STEP_CHARS
 from app.security import ApiKeyVerifier
 
 from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_KEY
@@ -218,6 +220,19 @@ def push_trace(server: str, **changes: object) -> dict:
     return response.json()
 
 
+def read_trace(server: str, key: str = API_KEY, **arguments: object) -> str:
+    """Call get_trace, which returns its page as JSON text."""
+
+    async def _read() -> str:
+        async with connect(server, key) as client:
+            result = await client.call_tool("get_trace", arguments)
+        assert result.structured_content is None  # the page is sent only once
+        [block] = result.content
+        return block.text
+
+    return asyncio.run(_read())
+
+
 @pytest.mark.parametrize("key", [API_KEY, READ_KEY])
 def test_reviewer_finds_and_reads_a_trace(server: str, key: str) -> None:
     saved = push_trace(server)
@@ -225,19 +240,45 @@ def test_reviewer_finds_and_reads_a_trace(server: str, key: str) -> None:
     found = call(server, "list_traces", key=key, repo="owner/name", pr=12)
     assert found["traces"] == [saved]
 
-    first = call(server, "get_trace", key=key, trace_id=saved["id"], limit=2)
+    first = json.loads(read_trace(server, key, trace_id=saved["id"], limit=2))
     assert first["trace"] == saved
     assert [step["text"] for step in first["steps"]] == ["Add traces", "command: ls"]
-    rest = call(
-        server, "get_trace", key=key, trace_id=saved["id"], offset=first["next_offset"]
+    rest = json.loads(
+        read_trace(server, key, trace_id=saved["id"], offset=first["next_offset"])
     )
     assert [step["text"] for step in rest["steps"]] == ["Done – hotovo"]
     assert rest["next_offset"] is None
 
-    talk = call(
-        server, "get_trace", key=key, trace_id=saved["id"], conversation_only=True
+    talk = json.loads(
+        read_trace(server, key, trace_id=saved["id"], conversation_only=True)
     )
     assert [step["index"] for step in talk["steps"]] == [0, 2]
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("\x01" * MAX_STEP_CHARS, 2),  # the longest step there is, as JSON
+        ('"' * 400, 300),
+        ("ok", 2_000),
+    ],
+)
+def test_trace_pages_fit_into_a_model(
+    server: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    count: int,
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_bytes", 5_000_000)
+    step = {"role": "tool_result", "text": text, "tool": "Bash", "time": "2027-01-01"}
+    id_ = push_trace(server, steps=[step] * count)["id"]
+
+    page = read_trace(server, trace_id=id_, limit=1000)
+    assert json.loads(page)["steps"][0]["text"] == text
+    assert len(page) <= 150_000  # the most claude.ai takes from a tool
+    if len(text) < 1000:
+        assert len(page) <= traces.PAGE_CHARS + 1_000  # the trace's own details
 
 
 def test_read_key_only_gets_the_trace_tools(server: str) -> None:

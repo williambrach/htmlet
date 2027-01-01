@@ -304,11 +304,12 @@ def test_pages_by_step_count(client: TestClient) -> None:
 def test_pages_stop_before_they_get_too_long(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(traces, "PAGE_CHARS", 100)
-    texts = [60, 40, 1, 150, 5]
-    steps = [{"role": "user", "text": "x" * size} for size in texts]
+    # Counts the steps as JSON: about 75 characters each, and two per quote.
+    monkeypatch.setattr(traces, "PAGE_CHARS", 250)
+    texts = ["x" * 60, "x" * 40, "x", "x" * 300, '"' * 50, '"' * 50]
+    steps = [{"role": "user", "text": text} for text in texts]
     id_ = push(client, steps=steps)["id"]
-    assert read_all(client, id_) == [[0, 1], [2], [3], [4]]
+    assert read_all(client, id_) == [[0, 1], [2], [3], [4], [5]]
 
 
 def test_header_stays_on_one_line(client: TestClient, settings: Settings) -> None:

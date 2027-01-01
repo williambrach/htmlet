@@ -19,8 +19,9 @@ from .models import NumberedStep, TraceMeta, TraceStep, TraceUpload
 
 _ID_RE = re.compile(r"[0-9a-f]{16}")
 
-# A page stops before this many characters (but always has one step), so it fits in
-# the tool output that agents accept.
+# A page's steps stop before this many characters of JSON, but there is always one. The
+# longest single step (MAX_STEP_CHARS, all escaped) is about 120,000, so a page stays
+# under the 150,000 or so that claude.ai takes from a tool.
 PAGE_CHARS = 40_000
 
 
@@ -142,7 +143,7 @@ def read_steps(
         for step in _steps(path, offset):
             if conversation_only and step.role not in ("user", "assistant"):
                 continue
-            chars += len(step.text)
+            chars += len(step.model_dump_json())
             if page and (len(page) == limit or chars > PAGE_CHARS):
                 return page, step.index
             page.append(step)
