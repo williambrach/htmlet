@@ -523,7 +523,10 @@ def publish_split(
         str | None,
         Field(
             description="The link the user copied from the page after assigning the "
-            "items. Makes that split the one the page opens with."
+            "items. Makes that split the one the page opens with. Send it again with "
+            "every later update, or that split is lost from the page. Its tip replaces "
+            "the receipt's: to change the tip, the user edits it on the page and copies "
+            "the link again."
         ),
     ] = None,
 ) -> FileRef:

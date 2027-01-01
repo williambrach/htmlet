@@ -72,7 +72,10 @@ and `overwrite: true`:
 - **The split is finished:** add the link the user pasted as `finished_link`, and the
   plain URL opens with that split.
 - **The IBAN is missing or wrong:** send the receipt with the right `pay_to`. Links that
-  were already shared keep their split.
+  were already shared keep their split. If the split was finished, send its
+  `finished_link` again too, or the plain URL goes back to the receipt's own split.
+- **The tip changes after the split is finished:** the tip in `finished_link` replaces the
+  one in the receipt. Ask the user to change it on the page and copy the link again.
 - **You misread something:** send the corrected receipt. Changing the people or the
   items makes earlier links invalid (the page says so and starts over), so fix mistakes
   before the user starts tapping.
