@@ -85,6 +85,12 @@ class Settings:
         self.content_security_policy: str = os.environ.get(
             "CONTENT_SECURITY_POLICY", DEFAULT_CSP
         )
+        # Counting page opens (see app/analytics.py). utm_source has its own switch:
+        # regulators treat campaign tags as marketing, which may need consent.
+        self.analytics: bool = _parse_bool(os.environ.get("ANALYTICS") or "true")
+        self.analytics_utm: bool = _parse_bool(
+            os.environ.get("ANALYTICS_UTM") or "true"
+        )
         # Browser-session signing. Defaults to a secret derived from the API keys,
         # so rotating keys invalidates existing UI sessions. Override to keep
         # sessions stable across key changes.

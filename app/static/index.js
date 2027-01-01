@@ -22,6 +22,8 @@
     return fetch(path, opts);
   };
   const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const plural = (n, word) => n.toLocaleString("en") + " " + word + (n === 1 ? "" : "s");
+  const fmtDay = (day) => new Date(day + "T00:00:00Z").toLocaleDateString("en", { day: "numeric", month: "short", timeZone: "UTC" });
   function setStatus(m, isErr) { statusEl.textContent = m || ""; statusEl.classList.toggle("err", !!isErr); }
   function setLoginStatus(m, isErr) { loginStatus.textContent = m || ""; loginStatus.classList.toggle("err", !!isErr); }
 
@@ -64,7 +66,7 @@
   function showLogin() {
     authed = false;
     setStatus(""); result.hidden = true;
-    password.value = ""; closeEditor();
+    password.value = ""; closePanel();
     applyView();
     if (activeTab === "publish") loginKey.focus();
   }
@@ -217,18 +219,28 @@
       const tag = document.createElement("span"); tag.className = "ptag"; tag.textContent = "password";
       row.append(tag);
     }
+    if (typeof item.opens === "number") {
+      const ob = document.createElement("button"); ob.type = "button"; ob.className = "mini opens";
+      ob.textContent = plural(item.opens, "open");
+      ob.setAttribute("aria-label", "Stats for " + item.slug + ": " + ob.textContent);
+      ob.setAttribute("aria-expanded", "false");
+      ob.addEventListener("click", () => toggleStats(item.slug, row, ob));
+      row.append(ob);
+    }
     row.append(size, acts);
     return row;
   }
 
-  // One password editor at a time, as its own line under the page's row.
-  function closeEditor() {
-    const open = pagesEl.querySelector(".pedit");
+  // One panel at a time, password editor or stats, as its own line under the page's row.
+  function closePanel() {
+    const open = pagesEl.querySelector(".pedit, .pstats");
     if (open) open.remove();
+    const button = pagesEl.querySelector('.opens[aria-expanded="true"]');
+    if (button) button.setAttribute("aria-expanded", "false");
   }
   function toggleEditor(item, row) {
     const wasOpen = row.nextElementSibling && row.nextElementSibling.classList.contains("pedit");
-    closeEditor();
+    closePanel();
     if (wasOpen) return;
     const ed = document.createElement("form"); ed.className = "pedit";
     const input = document.createElement("input"); input.type = "password"; input.className = "keyinput";
@@ -246,6 +258,103 @@
     }
     row.after(ed);
     input.focus();
+  }
+
+  // Names in the stats come from visitors' requests, so they only ever go in as text.
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  async function toggleStats(s, row, button) {
+    const wasOpen = button.getAttribute("aria-expanded") === "true";
+    closePanel();
+    if (wasOpen) return;
+    button.setAttribute("aria-expanded", "true");
+    const panel = el("div", "pstats");
+    panel.append(el("p", "pmsg", "Loading…"));
+    row.after(panel);
+    try {
+      const res = await api("/api/files/" + encodeURIComponent(s) + "/stats?days=30");
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) return onAuthLost();
+      if (!res.ok) { panel.replaceChildren(el("p", "pmsg", friendly(res.status, data, "Stats"))); return; }
+      panel.replaceChildren(...statsParts(data));
+    } catch (_) { panel.replaceChildren(el("p", "pmsg", "Network error.")); }
+  }
+
+  function statsParts(data) {
+    const head = el("div", "pstats-head");
+    const figure = (value, label) => {
+      const box = el("div");
+      box.append(el("b", "", value.toLocaleString("en")), el("span", "", label));
+      return box;
+    };
+    head.append(figure(data.opens, "opens"), figure(data.visitors, "visitors"), el("span", "pstats-when", "last " + data.days + " days"));
+    if (!data.opens) return [head, el("p", "pmsg", "Nobody opened this page in that time.")];
+    const lists = el("div", "pstats-lists");
+    [["Referrers", data.referrers], ["Sources", data.utm_sources], ["Devices", data.devices],
+     ["Browsers", data.browsers], ["Systems", data.systems]].forEach(([title, names]) => {
+      if (names.length) lists.append(nameList(title, names));
+    });
+    const note = el("p", "pstats-note", "Days are in UTC. Bots and your own opens while signed in aren't counted, and a repeat visit within a minute may not be. Somebody who comes back on another day is a new visitor.");
+    return [head, dayChart(data.daily), lists, dayTable(data.daily), note];
+  }
+
+  function dayChart(daily) {
+    const most = Math.max(...daily.map((d) => d.opens));
+    const chart = el("div", "pchart");
+    chart.setAttribute("role", "img");
+    chart.setAttribute("aria-label", "Opens per day, at most " + most + ". The daily numbers are listed below.");
+    const plot = el("div", "pchart-plot"), tip = el("div", "pchart-tip");
+    tip.hidden = true;
+    daily.forEach((d, i) => {
+      const slot = el("div", "pchart-slot"), bar = el("div", "pchart-bar");
+      bar.style.height = (d.opens / most) * 100 + "%";
+      bar.hidden = !d.opens;
+      slot.append(bar);
+      slot.addEventListener("pointerenter", () => {
+        tip.replaceChildren(el("b", "", plural(d.opens, "open")), el("span", "", plural(d.visitors, "visitor")), el("span", "", fmtDay(d.day)));
+        // Kept inside the chart at both ends.
+        const middle = (i + 0.5) / daily.length * 100;
+        tip.style.left = middle + "%";
+        tip.style.transform = "translateX(-" + middle + "%)";
+        tip.hidden = false;
+      });
+      plot.append(slot);
+    });
+    plot.addEventListener("pointerleave", () => { tip.hidden = true; });
+    const axis = el("div", "pchart-axis");
+    axis.append(el("span", "", fmtDay(daily[0].day)), el("span", "", fmtDay(daily[daily.length - 1].day)));
+    chart.append(el("span", "pchart-max", String(most.toLocaleString("en"))), plot, axis, tip);
+    return chart;
+  }
+
+  function nameList(title, names) {
+    const box = el("section"), list = el("ul");
+    names.slice(0, 5).forEach((entry) => {
+      const line = el("li"), name = el("span", "", entry.name);
+      name.title = entry.name;
+      line.append(name, el("span", "", entry.opens.toLocaleString("en")));
+      list.append(line);
+    });
+    box.append(el("h3", "", title), list);
+    return box;
+  }
+
+  function dayTable(daily) {
+    const box = el("details"), table = el("table"), head = el("tr");
+    ["Day", "Opens", "Visitors"].forEach((name) => head.append(el("th", "", name)));
+    table.append(head);
+    daily.filter((d) => d.opens).reverse().forEach((d) => {
+      const line = el("tr");
+      [fmtDay(d.day), d.opens.toLocaleString("en"), d.visitors.toLocaleString("en")].forEach((value) => line.append(el("td", "", value)));
+      table.append(line);
+    });
+    box.append(el("summary", "", "Daily numbers"), table);
+    return box;
   }
 
   // A null password removes the one the page has.

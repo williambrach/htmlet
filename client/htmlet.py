@@ -229,10 +229,36 @@ def cmd_list(args: argparse.Namespace) -> None:
         return
     for item in files:
         mark = "  (password)" if item.get("protected") else ""
-        print(f"{item['slug']:<24} {item['size']:>9}  {item['url']}{mark}")
+        # Missing on older servers, null where opens aren't counted.
+        opens = item.get("opens")
+        counted = f"{opens:>7} opens  " if opens is not None else ""
+        print(f"{item['slug']:<24} {item['size']:>9}  {counted}{item['url']}{mark}")
     total = result.get("total")
     if isinstance(total, int) and total > len(files):
         print(f"... showing {len(files)} of {total} (use --limit/--offset)")
+
+
+def cmd_stats(args: argparse.Namespace) -> None:
+    server, key = _server(args), _key(args)
+    url = f"{server}/api/files/{quote(args.slug, safe='')}/stats?days={args.days}"
+    stats = _print_json_or_fail(*_request("GET", url, key=key))
+    print(stats["url"])
+    print(f"all time: {stats['total_opens']} opens")
+    print(
+        f"last {stats['days']} days: {stats['opens']} opens, "
+        f"{stats['visitors']} visitors"
+    )
+    for day in stats["daily"]:
+        if day["opens"]:
+            print(
+                f"  {day['day']}  {day['opens']:>7} opens {day['visitors']:>7} visitors"
+            )
+    for title in ("referrers", "utm_sources", "devices", "browsers", "systems"):
+        if stats[title]:
+            print(title.replace("_", " "))
+        for entry in stats[title]:
+            # Visitors' requests choose these names, so strip terminal escapes.
+            print(f"  {entry['opens']:>7}  {traces.printable(entry['name'])}")
 
 
 def cmd_get(args: argparse.Namespace) -> None:
@@ -541,6 +567,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ls.add_argument("--offset", type=int, default=0, help="skip the first N rows")
     p_ls.set_defaults(func=cmd_list)
+
+    p_stats = sub.add_parser("stats", help="show how often a page was opened")
+    p_stats.add_argument("slug")
+    p_stats.add_argument(
+        "--days", type=int, default=30, help="how far back to look (default 30)"
+    )
+    p_stats.set_defaults(func=cmd_stats)
 
     p_get = sub.add_parser("get", help="fetch a page's HTML")
     p_get.add_argument("slug")

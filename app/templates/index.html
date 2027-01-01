@@ -161,6 +161,36 @@
   .pactions { display: flex; gap: 8px; flex: none; margin-left: auto; }
   .pedit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 2px 4px 10px; }
   .pedit .keyinput { flex: 1; width: auto; min-width: 160px; padding: 6px 11px; }
+  .opens { font-variant-numeric: tabular-nums; }
+  .opens[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  .pstats { padding: 4px 4px 16px; font-size: 13px; }
+  .pstats-head { display: flex; align-items: baseline; gap: 20px; }
+  .pstats-head b { font-size: 20px; font-weight: 600; margin-right: 5px; }
+  .pstats-head span { color: var(--ink-2); }
+  .pstats-when { margin-left: auto; }
+  .pchart { position: relative; margin: 12px 0 16px; }
+  .pchart-max { position: absolute; top: 0; left: 0; font-size: 11.5px; color: var(--ink-2); }
+  .pchart-plot { display: flex; height: 84px; padding-top: 18px; border-bottom: 1px solid var(--rule); }
+  .pchart-slot { flex: 1; display: flex; align-items: flex-end; justify-content: center; }
+  .pchart-bar { width: calc(100% - 2px); max-width: 24px; min-height: 2px; background: var(--accent); border-radius: 4px 4px 0 0; }
+  .pchart-slot:hover .pchart-bar { background: var(--accent-2); }
+  .pchart-axis { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11.5px; color: var(--ink-2); }
+  .pchart-tip {
+    position: absolute; bottom: calc(100% - 14px); display: flex; gap: 8px; white-space: nowrap; pointer-events: none;
+    background: var(--ink); color: var(--card); border-radius: 6px; padding: 5px 9px; font-size: 12px;
+  }
+  .pstats-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 14px 24px; }
+  .pstats h3 { font-size: 12px; font-weight: 600; margin: 0 0 4px; }
+  .pstats ul { list-style: none; margin: 0; padding: 0; }
+  .pstats li { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .pstats li span:first-child { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pstats details { margin-top: 14px; }
+  .pstats summary { color: var(--ink-2); cursor: pointer; }
+  .pstats table { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .pstats th, .pstats td { text-align: right; padding: 3px 0 3px 24px; font-weight: 400; }
+  .pstats th { color: var(--ink-2); }
+  .pstats th:first-child, .pstats td:first-child { text-align: left; padding-left: 0; }
+  .pstats-note { color: var(--ink-2); font-size: 12px; line-height: 1.5; margin: 12px 0 0; }
   .folder-form { display: flex; gap: 8px; margin-top: 16px; }
   .folder-form .keyinput { flex: 1; min-width: 0; }
   .folder-list { margin-top: 14px; }
