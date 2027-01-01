@@ -27,6 +27,10 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
 - **MCP tools skip FastAPI dependencies.** `require_auth` doesn't cover `/mcp`;
   `ApiKeyVerifier` does. Parameter checks such as `validate_slug` and the size limit
   have to be called inside each tool.
+- **Agent traces are private, pages are public.** Trace routes use `require_key` and
+  `require_trace_reader`, never `require_auth`, which lets everyone in on an open
+  instance. `READ_KEYS` must open nothing else: over MCP, `tool_allowed` closes every
+  tool to them unless it has `TRACE_READ_TAG`.
 - **New top-level routes** go above the catch-all `/{name}` in `app/main.py`, and their
   name goes in `RESERVED_SLUGS`. Otherwise someone can publish a page under that name
   that nobody can open.
@@ -44,5 +48,6 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
   variables listed there.
 - **API changes:** the web UI, `client/htmlet.py`, the MCP tools, and
   `skills/htmlet/SKILL.md`, which every instance serves to agents at `/skill.md`.
-- **The CLI** (`client/htmlet.py`) uses only the standard library and supports Python 3.8+.
+- **Trace size limits:** `MAX_STEP_CHARS` in `app/models.py` and `client/traces.py`.
+- **The CLI** (`client/`) uses only the standard library and supports Python 3.8+.
   The tests run it on 3.15 only.

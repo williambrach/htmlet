@@ -91,12 +91,22 @@ def save_overwrite(slug: str, data: bytes) -> None:
     """
     if not exists(slug):
         _ensure_capacity()
-    path = _path_for(slug)
-    fd, tmp = tempfile.mkstemp(dir=str(settings.data_dir), suffix=".tmp")
+    write_atomic(_path_for(slug), data)
+
+
+def write_atomic(path: Path, data: bytes) -> os.stat_result:
+    """Write to a temp file next to ``path``, then rename it into place.
+
+    Returns the file's stat, which a concurrent delete can no longer take away.
+    """
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+            handle.flush()
+            stat = os.fstat(handle.fileno())
         os.replace(tmp, path)
+        return stat
     except BaseException:
         _silent_unlink(Path(tmp))
         raise

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from app import config
@@ -64,5 +67,16 @@ def test_openapi_lists_only_the_json_api(client: TestClient) -> None:
         "/api/upload",
         "/api/files",
         "/api/files/{slug}",
+        "/api/traces",
+        "/api/traces/{trace_id}",
     }
     assert schema["paths"]["/api/files"]["get"]["security"] == [{"APIKeyHeader": []}]
+    assert schema["paths"]["/api/traces"]["get"]["security"] == [{"APIKeyHeader": []}]
+    # The trace body is described by hand; its references would not resolve here.
+    assert "$defs" not in json.dumps(schema)
+
+
+def test_bundled_skill_has_valid_frontmatter(client: TestClient) -> None:
+    """Agents skip a skill whose YAML header doesn't parse, e.g. for a stray colon."""
+    header = client.get("/skill.md").text.split("---")[1]
+    assert set(yaml.safe_load(header)) == {"name", "description"}

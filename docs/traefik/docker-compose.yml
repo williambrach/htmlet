@@ -72,6 +72,8 @@ services:
     # NO `ports:` — the app is reachable ONLY via Traefik on the internal network.
     environment:
       API_KEYS: "${API_KEYS:?set API_KEYS in .env}"
+      # Optional keys that can only read agent traces (see .env.example).
+      READ_KEYS: "${READ_KEYS:-}"
       DATA_DIR: /data
       MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-5242880}"
       MAX_FILES: "${MAX_FILES:-10000}"
