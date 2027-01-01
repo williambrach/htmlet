@@ -142,10 +142,8 @@ class _Today:
             return self._names <= MAX_NEW_NAMES
 
     def is_new_visitor(self, slug: str, identity: str) -> bool:
-        # The page is part of the hash, so nobody can be followed from page to page.
-        message = f"{slug}\n{identity}".encode("utf-8", "surrogatepass")
         with self._lock:
-            digest = hashlib.blake2b(message, key=self._key, digest_size=12).digest()
+            digest = self._digest(slug, identity)
             seen = self._seen.setdefault(slug, set())
             full = len(seen) >= MAX_PAGE_VISITORS or self._count >= MAX_VISITORS
             if full or digest in seen:
@@ -153,6 +151,20 @@ class _Today:
             seen.add(digest)
             self._count += 1
             return True
+
+    def forget_visitor(self, slug: str, identity: str) -> None:
+        """Undo ``is_new_visitor``, for an open that could not be counted."""
+        with self._lock:
+            seen = self._seen.get(slug, set())
+            digest = self._digest(slug, identity)
+            if digest in seen:
+                seen.remove(digest)
+                self._count -= 1
+
+    def _digest(self, slug: str, identity: str) -> bytes:
+        # The page is part of the hash, so nobody can be followed from page to page.
+        message = f"{slug}\n{identity}".encode("utf-8", "surrogatepass")
+        return hashlib.blake2b(message, key=self._key, digest_size=12).digest()
 
     def forget(self, slug: str) -> None:
         with self._lock:
@@ -223,14 +235,28 @@ def record(slug: str, request: Request) -> None:
     with _logged(f"count an open of {slug}"):
         if _today_only.start_day(today):
             _clean_up()
-        counted = [(OPEN, "")]
-        if not _objects(request):
-            counted += _details(slug, request)
-        _add(slug, today, counted)
+        if _objects(request):
+            _add(slug, today, [(OPEN, "")])
+        else:
+            _add_with_details(slug, today, request)
         # The page may have been deleted since it was read. Its counts must not stay:
         # a later page with this name would start with them.
         if not storage.exists(slug):
             delete(slug)
+
+
+def _add_with_details(slug: str, today: str, request: Request) -> None:
+    counted = [(OPEN, ""), *_details(request)]
+    identity = _identity(request)
+    is_new = _today_only.is_new_visitor(slug, identity)
+    if is_new:
+        counted.append((VISITOR, ""))
+    try:
+        _add(slug, today, counted)
+    except sqlite3.Error:
+        if is_new:
+            _today_only.forget_visitor(slug, identity)
+        raise
 
 
 def _today() -> date:
@@ -238,6 +264,8 @@ def _today() -> date:
 
 
 def _is_page_load(request: Request) -> bool:
+    if request.method != "GET":  # HEAD only asks whether the page is there
+        return False
     headers = request.headers
     agent = _agent(request)
     if not agent.startswith("Mozilla/") or _BOT.search(agent):
@@ -263,16 +291,19 @@ def _objects(request: Request) -> bool:
     return request.headers.get("sec-gpc") == "1" or request.headers.get("dnt") == "1"
 
 
-def _details(slug: str, request: Request) -> list[tuple[str, str]]:
+def _identity(request: Request) -> str:
+    """What tells visitors apart. Only ever kept as a hash."""
+    network = _network(request.client.host if request.client else "")
+    return f"{network}\n{_agent(request)}"
+
+
+def _details(request: Request) -> list[tuple[str, str]]:
     agent = _agent(request)
     details = [
         (DEVICE, _first_match(_DEVICES, agent)),
         (BROWSER, _first_match(_BROWSERS, agent)),
         (SYSTEM, _first_match(_SYSTEMS, agent)),
     ]
-    network = _network(request.client.host if request.client else "")
-    if _today_only.is_new_visitor(slug, f"{network}\n{agent}"):
-        details.append((VISITOR, ""))
     if referrer := _referrer_host(request.headers.get("referer", "")):
         details.append((REFERRER, referrer))
     if settings.analytics_utm and (source := _utm_source(request)):

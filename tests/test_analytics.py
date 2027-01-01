@@ -13,6 +13,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from fastmcp.exceptions import ToolError
 
 from app import analytics, passwords, storage
 from app.config import Settings
@@ -144,6 +145,20 @@ def test_missing_page_is_not_counted(page: TestClient) -> None:
     assert page.get("/missing", headers={"User-Agent": CHROME}).status_code == 404
     with sqlite3.connect(storage.settings.data_dir / "analytics.sqlite3") as db:
         assert db.execute("SELECT COUNT(*) FROM counts").fetchone() == (0,)
+
+
+def test_head_is_not_an_open(page: TestClient) -> None:
+    assert page.head("/page", headers={"User-Agent": CHROME}).status_code == 200
+    assert stats(page)["total_opens"] == 0
+
+
+@pytest.mark.parametrize("cookie", [b"\xe9.def", b"abc.\xe9", b"abc", b""])
+def test_a_malformed_session_cookie_is_a_visitor(
+    page: TestClient, cookie: bytes
+) -> None:
+    headers = {b"User-Agent": CHROME.encode(), b"Cookie": b"hs_session=" + cookie}
+    assert page.get("/page", headers=headers).status_code == 200
+    assert stats(page)["visitors"] == 1
 
 
 def test_locked_page_counts_once_it_opens(client: TestClient) -> None:
@@ -414,6 +429,31 @@ def test_a_locked_database_does_not_hold_up_pages(
     other.close()
     assert took < 3
     assert stats(page)["total_opens"] == 0
+
+
+def test_a_visitor_whose_open_was_lost_counts_the_next_time(
+    page: TestClient, settings: Settings
+) -> None:
+    open_page(page)
+    other = sqlite3.connect(settings.data_dir / "analytics.sqlite3")
+    other.execute("BEGIN EXCLUSIVE")
+    open_page(page)  # seen before: stays seen
+    open_page(page, agent=IPHONE)
+    other.close()
+    open_page(page)
+    open_page(page, agent=IPHONE)
+    assert (stats(page)["opens"], stats(page)["visitors"]) == (3, 2)
+
+
+def test_stats_that_cannot_be_read(
+    page: TestClient, server: str, settings: Settings
+) -> None:
+    (settings.data_dir / "analytics.sqlite3").write_bytes(BROKEN)
+    response = page.get("/api/files/page/stats", headers=AUTH)
+    assert response.status_code == 503
+    assert "can't be read" in response.json()["detail"]
+    with pytest.raises(ToolError, match="can't be read"):
+        call(server, "get_page_stats", slug="page")
 
 
 def test_counts_without_a_page_are_deleted_at_startup(page: TestClient) -> None:

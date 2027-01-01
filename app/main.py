@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -94,6 +96,9 @@ _INDEX_CSP = (
     "form-action 'self'; "
     "frame-ancestors 'none'"
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -690,8 +695,12 @@ def _page_stats(base: str, slug: str, days: int) -> PageStats:
         raise HTTPException(404, "analytics are switched off on this server")
     if not storage.exists(slug):
         raise HTTPException(404, "not found")
-    total = analytics.totals([slug]).get(slug, analytics.Totals())
-    stats = analytics.read(slug, days)
+    try:
+        total = analytics.totals([slug]).get(slug, analytics.Totals())
+        stats = analytics.read(slug, days)
+    except sqlite3.Error as exc:
+        logger.warning("could not read the stats of %s: %s", slug, exc)
+        raise HTTPException(503, "the stats can't be read right now") from exc
 
     def named(kind: str) -> list[NameCount]:
         return [NameCount(name=name, opens=opens) for name, opens in stats.named[kind]]
