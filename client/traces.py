@@ -117,9 +117,8 @@ def _gh(*args: str, body: object = None) -> str:
 def find_pull_request(number: int, repo: str | None) -> PullRequest:
     """Look the PR up, so a fork's push is filed under the repository of the PR."""
     where = ["--repo", repo] if repo else []
-    found = json.loads(
-        _gh("pr", "view", str(number), *where, "--json", "url,headRefName")
-    )
+    reply = _gh("pr", "view", str(number), *where, "--json", "url,headRefName")
+    found = json.loads(reply)
     match = re.fullmatch(r"https://([^/]+)/([^/]+/[^/]+)/pull/\d+/?", found["url"])
     if not match:
         raise TraceError(f"unexpected pull request URL: {found['url']}")
@@ -162,7 +161,8 @@ def comment_on(pull: PullRequest, traces: list[dict]) -> str:
     # One line per matching comment: its id and author.
     query = f'.[] | select(.body | startswith("{_COMMENT_MARK}")) | "\\(.id) \\(.user.login)"'
     comments = _gh(*api, "--paginate", f"{issue}/{pull.number}/comments", "--jq", query)
-    mine = [line.split()[0] for line in comments.splitlines() if line.split()[1] == me]
+    ids_and_authors = [line.split() for line in comments.splitlines()]
+    mine = [fields[0] for fields in ids_and_authors if fields[1] == me]
     target = (
         ["--method", "PATCH", f"{issue}/comments/{mine[0]}"]
         if mine
@@ -247,13 +247,13 @@ def _codex_sessions(roots: list[str], since: float) -> Iterator[Session]:
             continue
         meta = _codex_meta(path)
         # Subagents have their own files; their result is in the main session.
-        if isinstance(meta.get("source"), dict) or not _inside(meta.get("cwd"), roots):
+        is_subagent = isinstance(meta.get("source"), dict)
+        if is_subagent or not _inside(meta.get("cwd"), roots):
             continue
+        session_id = str(meta.get("id") or path.stem)
         git = meta.get("git")
         branch = git.get("branch") if isinstance(git, dict) else None
-        yield Session(
-            "codex", str(meta.get("id") or path.stem), path, modified, str(branch or "")
-        )
+        yield Session("codex", session_id, path, modified, str(branch or ""))
 
 
 def find_sessions(roots: list[str], branch: str, days: float) -> list[Session]:
@@ -271,7 +271,8 @@ def open_session(path: Path) -> Session:
     modified = path.stat().st_mtime
     meta = _codex_meta(path)
     if meta:
-        return Session("codex", str(meta.get("id") or path.stem), path, modified, "")
+        session_id = str(meta.get("id") or path.stem)
+        return Session("codex", session_id, path, modified, "")
     return Session("claude-code", path.stem, path, modified, "")
 
 
@@ -349,7 +350,8 @@ def _env_file_values(path: Path) -> Iterator[str]:
     for line in lines:
         name, _, value = line.partition("=")
         value = value.strip()
-        if not _names_secret(re.sub(r"^\s*export\s", "", name).strip()) or not value:
+        bare_name = re.sub(r"^\s*export\s", "", name).strip()
+        if not _names_secret(bare_name) or not value:
             continue
         quoted = re.match(r"([\"'])(.*?)\1", value)
         yield quoted[2] if quoted else re.split(r"\s#", value)[0]
@@ -443,7 +445,9 @@ def shorten(text: str, limit: int) -> str:
         return text
     keep = max(limit - len(SHORTENED), 0)
     tail = keep // 3
-    return text[: keep - tail] + SHORTENED + (text[-tail:] if tail else "")
+    start_text = text[: keep - tail]
+    end_text = text[-tail:] if tail else ""
+    return start_text + SHORTENED + end_text
 
 
 # --- reading sessions ------------------------------------------------------ #
@@ -466,7 +470,8 @@ _USER_TAGS = (
 
 def _without_reminders(text: str) -> str:
     """Cut out <system-reminder> blocks, in one pass however many are left open."""
-    kept, position = [], 0
+    kept = []
+    position = 0
     while True:
         start = text.find("<system-reminder>", position)
         end = text.find("</system-reminder>", start) if start >= 0 else -1
@@ -481,7 +486,8 @@ def _joined(content: object) -> str:
     if isinstance(content, str):
         return content
     parts: list[str] = []
-    for block in content if isinstance(content, list) else []:
+    blocks = content if isinstance(content, list) else []
+    for block in blocks:
         if not isinstance(block, dict):
             continue
         text = block.get("text")
@@ -516,7 +522,8 @@ def _user_steps(
     written = []
     blocks = content if isinstance(content, list) else [{"text": content}]
     for block in blocks:
-        text = _without_reminders(_joined([block])).strip()
+        raw_text = _joined([block])
+        text = _without_reminders(raw_text).strip()
         if not text or _INJECTED.match(text):
             continue
         sender = _sender(message, text)
@@ -525,7 +532,8 @@ def _user_steps(
         else:
             yield _step("tool_result", cleaner.text(text), when, tool=sender[:200])
     if written:
-        yield _step("user", cleaner.text("\n".join(written)), when)
+        prompt = cleaner.text("\n".join(written))
+        yield _step("user", prompt, when)
 
 
 def _call_text(arguments: object, cleaner: Cleaner) -> str:
@@ -575,22 +583,26 @@ def _claude_steps(path: Path, cleaner: Cleaner) -> Iterator[dict]:
         when = record.get("timestamp")
         if isinstance(content, str):
             content = [{"type": "text", "text": content}]
-        for block in content if isinstance(content, list) else []:
+        blocks = content if isinstance(content, list) else []
+        for block in blocks:
             kind = block.get("type") if isinstance(block, dict) else None
             if kind in ("text", "image") and role == "user":
                 yield from _user_steps(record, [block], when, cleaner)
             elif kind == "text":
-                yield _step(role, cleaner.text(_joined([block])), when)
+                text = cleaner.text(_joined([block]))
+                yield _step(role, text, when)
             elif kind == "thinking" and record.get("thinkingDisplay") == "updates":
                 # Progress notes that the user saw. Other reasoning is left out.
-                yield _step(role, cleaner.text(str(block.get("thinking") or "")), when)
+                progress_note = str(block.get("thinking") or "")
+                yield _step(role, cleaner.text(progress_note), when)
             elif kind == "tool_use":
                 tool = str(block.get("name"))[:200]
                 tools[str(block.get("id"))] = tool
                 text = _call_text(block.get("input"), cleaner)
                 yield _step("tool_call", text, when, tool=tool)
             elif kind == "tool_result":
-                text = cleaner.text(_without_reminders(_joined(block.get("content"))))
+                raw_text = _joined(block.get("content"))
+                text = cleaner.text(_without_reminders(raw_text))
                 tool = tools.get(str(block.get("tool_use_id")))
                 error = block.get("is_error") is True
                 yield _step("tool_result", text, when, tool=tool, error=error)
@@ -602,11 +614,13 @@ def _codex_steps(path: Path, cleaner: Cleaner) -> Iterator[dict]:
         item = record.get("payload")
         if record.get("type") != "response_item" or not isinstance(item, dict):
             continue
-        kind, when = str(item.get("type")), record.get("timestamp")
+        kind = str(item.get("type"))
+        when = record.get("timestamp")
         if kind == "message" and item.get("role") == "user":
             yield from _user_steps({}, item.get("content"), when, cleaner)
         elif kind == "message" and item.get("role") == "assistant":
-            yield _step("assistant", cleaner.text(_joined(item.get("content"))), when)
+            text = cleaner.text(_joined(item.get("content")))
+            yield _step("assistant", text, when)
         elif kind.endswith("_call"):
             tool = str(item.get("name") or kind[: -len("_call")])[:200]
             tools[str(item.get("call_id"))] = tool
@@ -637,9 +651,11 @@ def read_trace(session: Session, cleaner: Cleaner) -> dict:
             # Shorten right away: a session file can be hundreds of megabytes.
             steps.extend(_fit([step], LENGTHS[0]))
     prompts = (step["text"] for step in steps if step["role"] == "user")
-    title = " ".join(next(prompts, "").split())
+    first_prompt = next(prompts, "")
+    title = " ".join(first_prompt.split())
     for lengths in LENGTHS:
         trace = {"title": title[:120], "steps": _fit(steps, lengths)}
-        if len(json.dumps(trace).encode()) <= MAX_TRACE_BYTES:
+        size = len(json.dumps(trace).encode())
+        if size <= MAX_TRACE_BYTES:
             return trace
     raise TraceError(f"session {session.id} is too large even when shortened")

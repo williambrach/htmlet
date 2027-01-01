@@ -36,6 +36,9 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
   passwords answers 404 instead of serving it.
 - **Page cookies are signed with their own key,** derived from the session secret and the
   page's hash. A page cookie is never an admin session, and dies when the password changes.
+- **Analytics store nothing about a visitor.** `app/analytics.py` writes only counters to disk.
+  Don't store IPs, User-Agents, full referrers or visitor hashes, and don't link counters
+  to each other. `utm_source` may need consent, so it keeps its own switch.
 - **Only two scrypt calls run at once.** Each needs 16 MiB and the container has 512 MB.
 - **New top-level routes** go above the catch-all `/{name}` in `app/main.py`, and their
   name goes in `RESERVED_SLUGS`. Otherwise someone can publish a page under that name

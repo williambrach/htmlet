@@ -90,6 +90,8 @@ services:
       # Optional. Empty means the app's defaults (see .env.example).
       SESSION_SECRET: "${SESSION_SECRET:-}"
       SESSION_MAX_AGE: "${SESSION_MAX_AGE:-}"
+      ANALYTICS: "${ANALYTICS:-}"
+      ANALYTICS_UTM: "${ANALYTICS_UTM:-}"
     # No `command:` override: the image's uvicorn CMD already passes --proxy-headers,
     # and uvicorn reads FORWARDED_ALLOW_IPS above. Traefik strips the Server header
     # and caps concurrency (the sec-headers and maxconn labels below).

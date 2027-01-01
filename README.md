@@ -27,7 +27,8 @@ pages persist in the `htmlet-data` Docker volume (created automatically).
 
 **Web UI** — open the site, sign in with your key, drop an `.html` file, get the
 live URL. The **•••** menu beside a page lets you replace or delete it and set a
-password. Create a folder, select it beside each page, then copy its public `/f/<folder>`
+password. The number beside it shows [how often it was opened](#see-who-opens-a-page).
+Create a folder, select it beside each page, then copy its public `/f/<folder>`
 link. Visitors can search and open pages from that link. Deleting a folder leaves
 its pages and individual URLs intact.
 
@@ -172,6 +173,42 @@ Limits:
   browsers and proxies may cache public pages for that long.
 - Each client IP gets 10 wrong passwords a minute. Behind a proxy, set
   `FORWARDED_ALLOW_IPS` correctly, or all visitors share that limit.
+
+## See who opens a page
+
+Every page counts its opens. Nothing is added to the page, and visitors get no cookie.
+
+- **Web UI** — click the number of opens beside a page.
+- **CLI** — `htmlet stats landing --days 90`
+- **API** — `GET /api/files/landing/stats?days=90`
+- **MCP** — `get_page_stats`
+
+You see opens and visitors per day, and opens by referrer, device, browser and system. Add
+`?utm_source=newsletter` to a link you share, and its opens are listed under that source.
+Days are in UTC and kept for 25 months. Deleting a page deletes its counts.
+
+**Not counted:** bots and link previews, the password form of a locked page, and your own
+opens while you are signed in on that host. Your own are counted when you come from a link
+in another site or app, because the browser then doesn't send your sign-in. Browsers and
+proxies may cache a public page for a minute (`SERVE_CACHE_CONTROL`), and opens from a
+cache aren't counted either.
+
+**Privacy** — htmlet stores only counters. It never stores an IP address, a User-Agent or
+the full address of the referring page, only its host. To tell visitors apart within a day, it
+keeps a hash of the page, a shortened IP address and the User-Agent in memory, with a
+random key. The first open of the next day replaces both, and a restart loses them, so
+visitor numbers are approximate. A browser that sends `Sec-GPC` or `DNT` only adds to the opens.
+
+This follows most of what the French regulator CNIL
+[asks of analytics without consent](https://www.cnil.fr/fr/cookies-solutions-pour-les-outils-de-mesure-daudience),
+but not all of it: `utm_source` is counted, numbers are exact instead of rounded, and the way
+to object is a browser setting instead of a link on the page. Your country's rules may
+differ, and you still have to tell visitors about it in your privacy notice. The server's
+access log is separate and does contain IP addresses.
+
+- `ANALYTICS_UTM=false` leaves out `utm_source`. CNIL's checklist for analytics without
+  consent excludes campaign tags, so you may need consent to count them.
+- `ANALYTICS=false` switches counting off.
 
 ## Agent traces
 

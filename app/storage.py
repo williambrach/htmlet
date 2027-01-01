@@ -82,13 +82,15 @@ def read_page(slug: str) -> StoredPage | None:
         # Try the locked file first, and fall back only if it is really absent:
         # any other error must not expose a leftover .html.
         try:
-            password_hash, html = _split_locked(_path_for(slug, ".locked").read_bytes())
+            raw = _path_for(slug, ".locked").read_bytes()
+            password_hash, html = _split_locked(raw)
         except FileNotFoundError:
             pass
         else:
             return StoredPage(html, password_hash)
         try:
-            return StoredPage(_path_for(slug).read_bytes(), None)
+            html = _path_for(slug).read_bytes()
+            return StoredPage(html, None)
         except FileNotFoundError:
             return None
 
@@ -144,7 +146,8 @@ def write_atomic(path: Path, data: bytes) -> os.stat_result:
 
 def _write_page(slug: str, data: bytes, password_hash: str | None) -> None:
     """Put the page on disk in the given state and remove the other state's file."""
-    public, locked = _path_for(slug), _path_for(slug, ".locked")
+    public = _path_for(slug)
+    locked = _path_for(slug, ".locked")
     if password_hash is None:
         write_atomic(public, data)
         _silent_unlink(locked)
@@ -164,7 +167,8 @@ def save_new(slug: str, data: bytes, password_hash: str | None = None) -> bool:
         _ensure_capacity()
         if exists(slug):
             return False
-        path = _path_for(slug, ".html" if password_hash is None else ".locked")
+        suffix = ".html" if password_hash is None else ".locked"
+        path = _path_for(slug, suffix)
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
@@ -263,7 +267,8 @@ def delete(slug: str) -> bool:
 
 
 def _stored_file(slug: str, protected: bool) -> StoredFile:
-    path = settings.data_dir / f"{slug}{'.locked' if protected else '.html'}"
+    suffix = ".locked" if protected else ".html"
+    path = settings.data_dir / f"{slug}{suffix}"
     stat = path.stat()
     size = stat.st_size
     if protected:
@@ -279,7 +284,8 @@ def find_file(slug: str) -> StoredFile | None:
     with _lock:
         if not exists(slug):
             return None
-        return _stored_file(slug, _path_for(slug, ".locked").is_file())
+        protected = _path_for(slug, ".locked").is_file()
+        return _stored_file(slug, protected)
 
 
 def list_files(

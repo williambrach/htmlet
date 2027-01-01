@@ -36,8 +36,11 @@ def _iban(value: str) -> str:
     """Compact form. The checksum matters: a typo would send the money elsewhere."""
     iban = "".join(value.split()).upper()
     if re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}", iban):
-        digits = "".join(str(int(char, 36)) for char in iban[4:] + iban[:4])
-        if int(digits) % 97 == 1:
+        # The standard check: country and check digits go last, letters become numbers.
+        rearranged = iban[4:] + iban[:4]
+        digits = "".join(str(int(char, 36)) for char in rearranged)
+        checksum = int(digits) % 97
+        if checksum == 1:
             return iban
     raise ValueError("not a valid IBAN; ask the user to check it")
 
@@ -184,7 +187,8 @@ def _item_data(item: Item, people: list[str]) -> dict[str, Any]:
     # A weighed item is one thing to share, however many kg it is.
     pieces = 1 if item.unit else int(item.qty)
     if item.who == "all":  # enough shares to cover every piece, like the page's button
-        split = [-(-pieces // len(people))] * len(people)
+        shares_each = -(-pieces // len(people))  # rounded up
+        split = [shares_each] * len(people)
     else:
         who = item.who or []
         if unknown := [name for name in who if name not in people]:
@@ -194,15 +198,14 @@ def _item_data(item: Item, people: list[str]) -> dict[str, Any]:
         raise ReceiptError(
             f"{item.name!r}: at most {MAX_SHARES} pieces per item; split it into more"
         )
+    total = _cents(item.qty, item.price) if item.total is None else _cents(item.total)
     return {
         "name": item.name,
         "note": item.note,
         "qty": item.qty if item.unit else pieces,
         "unit": item.unit,
         "price": _cents(item.price),
-        "total": _cents(item.qty, item.price)
-        if item.total is None
-        else _cents(item.total),
+        "total": total,
         "editable": item.editable,
         "split": split,
     }
@@ -211,11 +214,10 @@ def _item_data(item: Item, people: list[str]) -> dict[str, Any]:
 def _order_data(order: Order, people: list[str]) -> dict[str, Any]:
     items = [_item_data(item, people) for item in order.items]
     fees = [{"name": fee.name, "amount": _cents(fee.amount)} for fee in order.fees]
-    ordered, charged = (
-        sum(i["total"] for i in items),
-        sum(f["amount"] for f in fees),
-    )
-    if ordered + charged < 0:
+    ordered = sum(item["total"] for item in items)
+    charged = sum(fee["amount"] for fee in fees)
+    total = ordered + charged
+    if total < 0:
         raise ReceiptError(f"{order.name!r}: its discounts exceed what was ordered")
     if charged and not ordered:
         raise ReceiptError(
@@ -225,7 +227,7 @@ def _order_data(order: Order, people: list[str]) -> dict[str, Any]:
         "name": order.name,
         "items": items,
         "fees": fees,
-        "total": ordered + charged,
+        "total": total,
     }
 
 
@@ -235,7 +237,8 @@ def page_data(receipt: Receipt) -> dict[str, Any]:
     if len(set(people)) != len(people):
         raise ReceiptError("people must be different names")
     orders = [_order_data(order, people) for order in receipt.orders]
-    added, printed = sum(o["total"] for o in orders), _cents(receipt.total)
+    added = sum(order["total"] for order in orders)
+    printed = _cents(receipt.total)
     if added != printed:
         raise ReceiptError(
             f"items and fees add up to {_money(added)}, but the receipt's total is "
@@ -244,7 +247,12 @@ def page_data(receipt: Receipt) -> dict[str, Any]:
         )
     # Identifies what a link's split refers to: who, and which items in which order.
     # Changing any of it makes old links invalid instead of wrong.
-    lines = [[i["name"], i["qty"], i["total"]] for o in orders for i in o["items"]]
+    items = [item for order in orders for item in order["items"]]
+    lines = [[item["name"], item["qty"], item["total"]] for item in items]
+    identity = json.dumps([people, lines])
+    revision = hashlib.sha256(identity.encode()).hexdigest()[:8]
+    tip = receipt.tip
+    tip_data = {"amount": _cents(tip.amount), "mode": tip.mode} if tip else None
     return {
         "title": receipt.title,
         "subtitle": receipt.subtitle,
@@ -252,11 +260,9 @@ def page_data(receipt: Receipt) -> dict[str, Any]:
         "currency": receipt.currency,
         "people": people,
         "orders": orders,
-        "tip": {"amount": _cents(receipt.tip.amount), "mode": receipt.tip.mode}
-        if receipt.tip
-        else None,
+        "tip": tip_data,
         "pay_to": receipt.pay_to and receipt.pay_to.model_dump(),
-        "rev": hashlib.sha256(json.dumps([people, lines]).encode()).hexdigest()[:8],
+        "rev": revision,
     }
 
 
@@ -278,24 +284,28 @@ def valid_state(state: str, data: dict[str, Any]) -> bool:
     query = parse_qs(state.removeprefix("?"), keep_blank_values=True)
     fields = {name: values[0] for name, values in query.items()}
     items = [item for order in data["orders"] for item in order["items"]]
-    rows = [row.split(".") for row in fields.get("a", "").split("-")]
+    assignments = fields.get("a", "")
+    rows = [row.split(".") for row in assignments.split("-")]
     if fields.get("r") != data["rev"] or len(rows) != len(items):
         return False
-    if not all(
-        len(row) <= len(data["people"])
-        and all(_in_range(shares, MAX_SHARES) for shares in row)
-        for row in rows
-    ):
-        return False
+    people_count = len(data["people"])
+    for row in rows:
+        if len(row) > people_count:
+            return False
+        if not all(_in_range(shares, MAX_SHARES) for shares in row):
+            return False
+    max_cents = MAX_AMOUNT * 100
     if "t" in fields or "m" in fields:
-        tip_ok = _in_range(fields.get("t", ""), MAX_AMOUNT * 100)
+        tip_ok = _in_range(fields.get("t", ""), max_cents)
         if not tip_ok or fields.get("m") not in ("use", "eq"):
             return False
-    for entry in fields["p"].split(".") if "p" in fields else []:
+    price_entries = fields["p"].split(".") if "p" in fields else []
+    last_index = len(items) - 1
+    for entry in price_entries:
         index, _, price = entry.partition(":")
-        if not _in_range(index, len(items) - 1) or not items[int(index)]["editable"]:
+        if not _in_range(index, last_index) or not items[int(index)]["editable"]:
             return False
-        if not _in_range(price, MAX_AMOUNT * 100):
+        if not _in_range(price, max_cents):
             return False
     return True
 
@@ -311,17 +321,19 @@ def render(receipt: Receipt, finished_link: str | None = None) -> bytes:
                 "or items have changed since it was copied"
             )
         data["state"] = state
+    data_json = json.dumps(data, ensure_ascii=False)
     values = {
         "LANG": receipt.lang,
         "TITLE": html.escape(receipt.title),
         "ACCENT": receipt.accent,
         # A raw "<" could end the <script> block that holds the data.
-        "DATA": json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"),
+        "DATA": data_json.replace("<", "\\u003c"),
     }
+    template = _TEMPLATE.read_text(encoding="utf-8")
     page = re.sub(
         r"__(LANG|TITLE|ACCENT|DATA)__",
         lambda match: values[match[1]],
-        _TEMPLATE.read_text(encoding="utf-8"),
+        template,
     )
     return page.encode("utf-8")
 
@@ -330,4 +342,6 @@ def new_slug(title: str) -> str:
     """A readable slug nobody can guess: these pages name real people."""
     ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore")
     words = re.findall(r"[a-z0-9]+", ascii_title.decode().lower())
-    return "-".join(["split", *words])[:40].rstrip("-") + "-" + secrets.token_hex(5)
+    readable_part = "-".join(["split", *words])[:40].rstrip("-")
+    random_part = secrets.token_hex(5)
+    return f"{readable_part}-{random_part}"

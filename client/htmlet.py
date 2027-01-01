@@ -100,9 +100,8 @@ def _print_json_or_fail(status: int, body: bytes) -> dict:
     try:
         parsed = json.loads(body or b"{}")
     except json.JSONDecodeError:
-        sys.exit(
-            f"error: unexpected response ({status}): {body[:200].decode('utf-8', 'replace')}"
-        )
+        preview = body[:200].decode("utf-8", "replace")
+        sys.exit(f"error: unexpected response ({status}): {preview}")
     if status >= 400:
         sys.exit(f"error ({status}): {parsed.get('detail', parsed)}")
     return parsed
@@ -168,7 +167,8 @@ def _multipart(data: bytes, password: str) -> tuple[bytes, str]:
         'Content-Disposition: form-data; name="file"; filename="page.html"\r\n'
         "Content-Type: text/html; charset=utf-8\r\n\r\n"
     )
-    body = head.encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("ascii")
+    tail = f"\r\n--{boundary}--\r\n"
+    body = head.encode("utf-8") + data + tail.encode("ascii")
     return body, f"multipart/form-data; boundary={boundary}"
 
 
@@ -182,7 +182,8 @@ def _require_protected(result: dict, url: str) -> None:
 
 
 def cmd_upload(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     if args.file == "-" and args.password_file == "-":
         sys.exit("error: the page and the password cannot both come from stdin")
     password = _password(args)
@@ -198,9 +199,11 @@ def cmd_upload(args: argparse.Namespace) -> None:
     if password is not None:
         data, content_type = _multipart(data, password)
     if args.slug:
-        method, url = "PUT", f"{server}/api/files/{quote(args.slug, safe='')}"
+        method = "PUT"
+        url = f"{server}/api/files/{quote(args.slug, safe='')}"
     else:
-        method, url = "POST", f"{server}/api/upload"
+        method = "POST"
+        url = f"{server}/api/upload"
     status, body = _request(method, url, data=data, key=key, content_type=content_type)
     result = _print_json_or_fail(status, body)
     if password is not None:
@@ -209,7 +212,8 @@ def cmd_upload(args: argparse.Namespace) -> None:
 
 
 def cmd_list(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     query = []
     if args.limit is not None:
         query.append(f"limit={args.limit}")
@@ -225,10 +229,36 @@ def cmd_list(args: argparse.Namespace) -> None:
         return
     for item in files:
         mark = "  (password)" if item.get("protected") else ""
-        print(f"{item['slug']:<24} {item['size']:>9}  {item['url']}{mark}")
+        # Missing on older servers, null where opens aren't counted.
+        opens = item.get("opens")
+        counted = f"{opens:>7} opens  " if opens is not None else ""
+        print(f"{item['slug']:<24} {item['size']:>9}  {counted}{item['url']}{mark}")
     total = result.get("total")
     if isinstance(total, int) and total > len(files):
         print(f"... showing {len(files)} of {total} (use --limit/--offset)")
+
+
+def cmd_stats(args: argparse.Namespace) -> None:
+    server, key = _server(args), _key(args)
+    url = f"{server}/api/files/{quote(args.slug, safe='')}/stats?days={args.days}"
+    stats = _print_json_or_fail(*_request("GET", url, key=key))
+    print(stats["url"])
+    print(f"all time: {stats['total_opens']} opens")
+    print(
+        f"last {stats['days']} days: {stats['opens']} opens, "
+        f"{stats['visitors']} visitors"
+    )
+    for day in stats["daily"]:
+        if day["opens"]:
+            print(
+                f"  {day['day']}  {day['opens']:>7} opens {day['visitors']:>7} visitors"
+            )
+    for title in ("referrers", "utm_sources", "devices", "browsers", "systems"):
+        if stats[title]:
+            print(title.replace("_", " "))
+        for entry in stats[title]:
+            # Visitors' requests choose these names, so strip terminal escapes.
+            print(f"  {entry['opens']:>7}  {traces.printable(entry['name'])}")
 
 
 def cmd_get(args: argparse.Namespace) -> None:
@@ -243,7 +273,8 @@ def cmd_get(args: argparse.Namespace) -> None:
             "API key (pass --key or set HTMLET_KEY)"
         )
     if status >= 400:
-        sys.exit(f"error ({status}): {body[:200].decode('utf-8', 'replace')}")
+        preview = body[:200].decode("utf-8", "replace")
+        sys.exit(f"error ({status}): {preview}")
     if args.output:
         with open(args.output, "wb") as handle:
             handle.write(body)
@@ -253,7 +284,8 @@ def cmd_get(args: argparse.Namespace) -> None:
 
 
 def cmd_delete(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     status, body = _request("DELETE", f"{server}/api/files/{args.slug}", key=key)
     result = _print_json_or_fail(status, body)
     print(f"deleted {result['deleted']}")
@@ -265,7 +297,8 @@ def _pick_sessions(
     """The sessions named with --session, else the ones that worked on the branch."""
     if args.session:
         return [_named_session(name, checkout, branch) for name in args.session]
-    if branch in (checkout.default_branch or "main", "main", "master"):
+    default_branches = (checkout.default_branch or "main", "main", "master")
+    if branch in default_branches:
         # Most sessions touch the default branch, including unrelated ones.
         raise traces.TraceError(
             f"'{branch}' is the default branch; switch to your feature branch, or "
@@ -296,7 +329,8 @@ def _named_session(name: str, checkout: traces.Checkout, branch: str) -> traces.
 
 
 def cmd_trace_push(args: argparse.Namespace) -> None:
-    server, key = ("", "") if args.dry_run else (_server(args), _key(args))
+    server = "" if args.dry_run else _server(args)
+    key = "" if args.dry_run else _key(args)
     checkout = traces.read_checkout()
     branch = args.branch or checkout.branch
     if not branch:
@@ -306,7 +340,12 @@ def cmd_trace_push(args: argparse.Namespace) -> None:
         raise traces.TraceError(
             f"pull request {pull.number} is for branch '{pull.branch}', not '{branch}'"
         )
-    repo = pull.repo if pull else args.repo or traces.repo_from_remote(checkout.remote)
+    if pull:
+        repo = pull.repo
+    elif args.repo:
+        repo = args.repo
+    else:
+        repo = traces.repo_from_remote(checkout.remote)
     sessions = _pick_sessions(args, checkout, branch)
     known = traces.known_secrets(checkout.roots)
     if args.key:
@@ -344,7 +383,8 @@ def cmd_trace_push(args: argparse.Namespace) -> None:
             key=key,
             content_type="application/json",
         )
-        print(_print_json_or_fail(status, body)["url"])
+        uploaded = _print_json_or_fail(status, body)
+        print(uploaded["url"])
 
     if pull and not args.dry_run and not args.no_comment:
         found: list[dict] = []
@@ -363,11 +403,13 @@ def cmd_trace_push(args: argparse.Namespace) -> None:
 def _find_traces(server: str, key: str, **query: str | int | None) -> dict:
     given = {name: value for name, value in query.items() if value is not None}
     url = f"{server}/api/traces?{urllib.parse.urlencode(given)}"
-    return _print_json_or_fail(*_request("GET", url, key=key))
+    status, body = _request("GET", url, key=key)
+    return _print_json_or_fail(status, body)
 
 
 def cmd_trace_list(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     repo = args.repo or traces.repo_from_remote(traces.read_checkout().remote)
     result = _find_traces(server, key, repo=repo, pr=args.pr, branch=args.branch)
     if not result["traces"]:
@@ -388,14 +430,16 @@ def _trace_url(server: str, trace_id: str) -> str:
 
 
 def cmd_trace_show(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     offset = 0
     while offset is not None:
         query = f"?offset={offset}"
         if args.conversation:
             query += "&conversation_only=true"
         url = _trace_url(server, args.id) + query
-        page = _print_json_or_fail(*_request("GET", url, key=key))
+        status, body = _request("GET", url, key=key)
+        page = _print_json_or_fail(status, body)
         for step in page["steps"]:
             label = step["role"].replace("_", " ")
             tool = f" {step['tool']}" if step["tool"] else ""
@@ -406,23 +450,27 @@ def cmd_trace_show(args: argparse.Namespace) -> None:
 
 
 def cmd_trace_delete(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     status, body = _request("DELETE", _trace_url(server, args.id), key=key)
-    print(f"deleted {_print_json_or_fail(status, body)['deleted']}")
+    result = _print_json_or_fail(status, body)
+    print(f"deleted {result['deleted']}")
 
 
 def cmd_password(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     password = _password(args)
     # Quoted: a "?" in the slug would turn this into an upload of the password.
     url = f"{server}/api/files/{quote(args.slug, safe='')}/password"
     if password is None:
         status, body = _request("DELETE", url, key=key)
     else:
+        data = json.dumps({"password": password}).encode("utf-8")
         status, body = _request(
             "PUT",
             url,
-            data=json.dumps({"password": password}).encode("utf-8"),
+            data=data,
             key=key,
             content_type="application/json",
         )
@@ -449,7 +497,8 @@ def cmd_genkey(args: argparse.Namespace) -> None:
 
 
 def cmd_folder(args: argparse.Namespace) -> None:
-    server, key = _server(args), _key(args)
+    server = _server(args)
+    key = _key(args)
     folder = urllib.parse.quote(getattr(args, "folder", ""), safe="")
     page = urllib.parse.quote(getattr(args, "page", ""), safe="")
     if args.folder_command == "list":
@@ -459,10 +508,11 @@ def cmd_folder(args: argparse.Namespace) -> None:
             print(f"{item['slug']:<24} {len(item['pages']):>4} pages  {item['url']}")
         return
     if args.folder_command == "create":
+        data = json.dumps({"slug": args.folder}).encode()
         status, body = _request(
             "POST",
             f"{server}/api/folders",
-            data=json.dumps({"slug": args.folder}).encode(),
+            data=data,
             key=key,
             content_type="application/json",
         )
@@ -474,7 +524,8 @@ def cmd_folder(args: argparse.Namespace) -> None:
             method, f"{server}/api/folders/{folder}/pages/{page}", key=key
         )
     result = _print_json_or_fail(status, body)
-    done = result.get("deleted" if args.folder_command == "delete" else "url")
+    reply_field = "deleted" if args.folder_command == "delete" else "url"
+    done = result.get(reply_field)
     if done is None:
         # E.g. a 301 to https, after which urllib sends a POST as a GET.
         sys.exit(
@@ -516,6 +567,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ls.add_argument("--offset", type=int, default=0, help="skip the first N rows")
     p_ls.set_defaults(func=cmd_list)
+
+    p_stats = sub.add_parser("stats", help="show how often a page was opened")
+    p_stats.add_argument("slug")
+    p_stats.add_argument(
+        "--days", type=int, default=30, help="how far back to look (default 30)"
+    )
+    p_stats.set_defaults(func=cmd_stats)
 
     p_get = sub.add_parser("get", help="fetch a page's HTML")
     p_get.add_argument("slug")
