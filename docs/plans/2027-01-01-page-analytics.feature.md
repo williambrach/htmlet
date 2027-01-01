@@ -5,7 +5,8 @@ Status: done in #8. The code map describes the code before that change.
 ## Goal
 
 Whoever publishes pages on an htmlet instance can see how often each page is opened,
-by roughly how many people, and where they came from, without a consent banner.
+by roughly how many people, and where they came from, without a consent banner. The one
+exception is `utm_source`, which may need consent (see Decisions).
 
 ## What changes
 
