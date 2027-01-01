@@ -37,6 +37,7 @@ RESERVED_SLUGS = frozenset(
         "favicon.ico",
         "favicon.svg",
         "static",
+        "f",
     }
 )
 SLUG_RULE = "must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and not be a reserved word"

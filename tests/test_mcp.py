@@ -24,7 +24,7 @@ from app.main import _MCP_MAX_READ, _mcp_auth, get_page
 from app.models import MAX_STEP_CHARS
 from app.security import ApiKeyVerifier
 
-from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_KEY
+from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_KEY, stored_files
 from .test_split import RECEIPT, data_of
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
@@ -247,7 +247,7 @@ def test_tool_errors_explain_themselves(
 ) -> None:
     with pytest.raises(ToolError, match=message):
         call(server, tool, **arguments)
-    assert list(settings.data_dir.iterdir()) == []
+    assert stored_files(settings) == []
 
 
 def test_file_limit_applies(
@@ -487,7 +487,7 @@ def test_bad_password_explains_itself(
 ) -> None:
     with pytest.raises(ToolError, match="password must be 8 to 256 characters"):
         call(server, "publish_page", html="x", slug="report", password=password)
-    assert list(settings.data_dir.iterdir()) == []
+    assert stored_files(settings) == []
 
 
 @pytest.mark.parametrize(
@@ -504,7 +504,7 @@ def test_argument_errors_do_not_echo_the_password(
     with pytest.raises(ToolError, match="invalid arguments") as error:
         call(server, "publish_page", **arguments)
     assert PASSWORD not in str(error.value)
-    assert list(settings.data_dir.iterdir()) == []
+    assert stored_files(settings) == []
 
 
 def test_open_instance_get_page_refuses_locked(

@@ -9,7 +9,7 @@ from httpx2 import Response
 from app import passwords, storage
 from app.config import Settings
 
-from .conftest import AUTH, BASE_URL
+from .conftest import AUTH, BASE_URL, stored_files
 
 PASSWORD = "correct horse é"
 OPEN = "page passwords need API_KEYS: on an open instance anyone could remove them"
@@ -44,7 +44,7 @@ def assert_locked(client: TestClient, slug: str) -> None:
 
 
 def files(settings: Settings) -> list[str]:
-    return sorted(path.name for path in settings.data_dir.iterdir())
+    return stored_files(settings)
 
 
 @pytest.mark.parametrize(

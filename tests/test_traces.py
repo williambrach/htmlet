@@ -14,7 +14,7 @@ from app import traces
 from app.config import Settings
 from app.models import MAX_STEP_CHARS, MAX_STEPS, TraceUpload
 
-from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_AUTH, READ_KEY
+from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_AUTH, READ_KEY, stored_files
 
 REPO = "owner/name"
 
@@ -186,7 +186,7 @@ def test_invalid_traces_are_explained(
     response = client.post("/api/traces", json=trace(**changes), headers=AUTH)
     assert response.status_code in (413, 422)
     assert where in response.json()["detail"]
-    assert list(settings.data_dir.iterdir()) == []
+    assert stored_files(settings) == []
 
 
 def test_step_length_is_capped(

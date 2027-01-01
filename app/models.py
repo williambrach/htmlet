@@ -5,7 +5,7 @@ Declaring these as path-operation return types lets FastAPI validate, document
 is faster than hand-built ``JSONResponse`` payloads.
 
 Every field here is part of the public wire contract consumed by the browser UI
-(``app/templates/index.html``), the stdlib CLI client (``client/htmlet.py``) and
+(``app/static/index.js``), the stdlib CLI client (``client/htmlet.py``) and
 MCP clients (the tools in ``app/main.py`` return these models), so do not rename or drop fields, and do not enable ``exclude_unset``/``exclude_none``.
 """
 
@@ -51,6 +51,20 @@ class PagePassword(BaseModel):
     slug: str
     url: str
     protected: bool
+
+
+class FolderCreate(BaseModel):
+    slug: str
+
+
+class FolderEntry(BaseModel):
+    slug: str
+    url: str
+    pages: list[FileRef]
+
+
+class FolderList(BaseModel):
+    folders: list[FolderEntry]
 
 
 class DeleteResult(BaseModel):

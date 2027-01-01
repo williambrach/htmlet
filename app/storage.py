@@ -262,6 +262,26 @@ def delete(slug: str) -> bool:
         return deleted
 
 
+def _stored_file(slug: str, protected: bool) -> StoredFile:
+    path = settings.data_dir / f"{slug}{'.locked' if protected else '.html'}"
+    stat = path.stat()
+    size = stat.st_size
+    if protected:
+        with path.open("rb") as handle:
+            line = handle.readline()
+        # Without a newline the file is damaged and has no HTML.
+        size = size - len(line) if line.endswith(b"\n") else 0
+    return StoredFile(slug=slug, size=size, modified=stat.st_mtime, protected=protected)
+
+
+def find_file(slug: str) -> StoredFile | None:
+    """A page's details without reading its HTML."""
+    with _lock:
+        if not exists(slug):
+            return None
+        return _stored_file(slug, _path_for(slug, ".locked").is_file())
+
+
 def list_files(
     limit: int | None = None, offset: int = 0
 ) -> tuple[list[StoredFile], int]:
@@ -274,20 +294,7 @@ def list_files(
         end = None if limit is None else offset + limit
         files: list[StoredFile] = []
         for slug in slugs[offset:end]:
-            protected = pages[slug]
-            path = settings.data_dir / f"{slug}{'.locked' if protected else '.html'}"
-            stat = path.stat()
-            size = stat.st_size
-            if protected:
-                with path.open("rb") as handle:
-                    line = handle.readline()
-                # Without a newline the file is damaged and has no HTML.
-                size = size - len(line) if line.endswith(b"\n") else 0
-            files.append(
-                StoredFile(
-                    slug=slug, size=size, modified=stat.st_mtime, protected=protected
-                )
-            )
+            files.append(_stored_file(slug, pages[slug]))
         return files, total
 
 

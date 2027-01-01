@@ -16,6 +16,7 @@ import anyio.to_thread
 from anyio import CapacityLimiter
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import (
@@ -30,8 +31,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.types import Message
 
-from . import passwords, split, storage, traces
+from . import folders, passwords, split, storage, traces
+from .body import SMALL_BODY, read_body_capped
 from .config import settings
+from .folder_routes import api as folders_api
+from .folder_routes import public as public_folders
 from .models import (
     DeleteResult,
     FileEntry,
@@ -91,6 +95,7 @@ _INDEX_CSP = (
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings.validate()
+    folders.initialize()
     yield
 
 
@@ -103,6 +108,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/api/openapi.json",
 )
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
 
 # Public API routes (no auth): login/logout/session.
 public_api = APIRouter(prefix="/api", tags=["auth"])
@@ -138,21 +144,10 @@ def _reject_oversized_content_length(request: Request) -> None:
         )
 
 
-# API keys and page passwords are tiny; bound the unauthenticated body endpoints
-# (/api/login and /api/unlock) so a large body can't be buffered into memory.
-_LOGIN_MAX_BODY = 64 * 1024
-
-
 async def _read_body_capped(request: Request, cap: int | None = None) -> bytes:
-    cap = settings.max_upload_bytes if cap is None else cap
-    total = 0
-    chunks: list[bytes] = []
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > cap:
-            raise HTTPException(413, f"payload too large (limit {cap} bytes)")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    return await read_body_capped(
+        request, settings.max_upload_bytes if cap is None else cap
+    )
 
 
 def _with_capped_body(request: Request, cap: int) -> Request:
@@ -270,7 +265,7 @@ def _serve_headers() -> dict[str, str]:
 async def _extract_login_key(request: Request) -> str | None:
     """Read the API key from an X-API-Key header, JSON `{key}`, or a form field.
 
-    The body is read with a tight cap (`_LOGIN_MAX_BODY`, per field for multipart):
+    The body is read with a tight cap (`SMALL_BODY`, per field for multipart):
     the endpoint is unauthenticated, so it must not buffer an attacker's arbitrarily
     large body into memory.
     """
@@ -278,7 +273,7 @@ async def _extract_login_key(request: Request) -> str | None:
         return request.headers["x-api-key"].strip()
     content_type = request.headers.get("content-type", "")
     if content_type.startswith("application/json"):
-        raw = await _read_body_capped(request, _LOGIN_MAX_BODY)
+        raw = await _read_body_capped(request, SMALL_BODY)
         try:
             body = json.loads(raw or b"{}")
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -286,16 +281,14 @@ async def _extract_login_key(request: Request) -> str | None:
         key = body.get("key") if isinstance(body, dict) else None
         return key.strip() if isinstance(key, str) else None
     if content_type.startswith("application/x-www-form-urlencoded"):
-        raw = await _read_body_capped(request, _LOGIN_MAX_BODY)
+        raw = await _read_body_capped(request, SMALL_BODY)
         values = parse_qs(raw.decode("utf-8", "replace"))
         key = values.get("key", [None])[0]
         return key.strip() if isinstance(key, str) else None
     if content_type.startswith("multipart/form-data"):
         # Multipart login is unusual; bound each field tightly and allow no files
         # (Starlette answers 400 when a limit is exceeded).
-        form = await request.form(
-            max_part_size=_LOGIN_MAX_BODY, max_files=0, max_fields=2
-        )
+        form = await request.form(max_part_size=SMALL_BODY, max_files=0, max_fields=2)
         key = form.get("key")
         return key.strip() if isinstance(key, str) else None
     return None
@@ -492,7 +485,7 @@ async def unlock(slug: str, request: Request) -> Response:
     del page
     if stored is None:
         return _to_page(request, slug, 303)
-    raw = await _read_body_capped(request, _LOGIN_MAX_BODY)
+    raw = await _read_body_capped(request, SMALL_BODY)
     # Count before checking, so that parallel guesses can't all get in.
     client = client_key(request)
     query = page_query(request)
@@ -579,7 +572,7 @@ async def _read_new_password(request: Request) -> str:
     Read here rather than declared as a parameter, which FastAPI would buffer in
     full before checking the API key.
     """
-    raw = await _read_body_capped(request, _LOGIN_MAX_BODY)
+    raw = await _read_body_capped(request, SMALL_BODY)
     try:
         body = json.loads(raw)
     except _BAD_JSON:
@@ -652,6 +645,7 @@ def delete_file(slug: str) -> DeleteResult:
     validate_slug(slug)
     if not storage.delete(slug):
         raise HTTPException(404, "not found")
+    folders.remove_page(slug)
     return DeleteResult(deleted=slug)
 
 
@@ -776,6 +770,8 @@ def delete_trace(trace_id: str) -> DeleteResult:
 app.include_router(public_api)
 app.include_router(files_api)
 app.include_router(traces_api)
+app.include_router(folders_api)
+app.include_router(public_folders)
 
 
 # --------------------------------------------------------------------------- #

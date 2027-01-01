@@ -12,7 +12,7 @@ from starlette.types import Message, Scope
 from app.config import Settings
 from app.main import app
 
-from .conftest import API_KEY, AUTH, BASE_URL, LIMIT
+from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, stored_files
 
 TOO_LARGE = {"detail": f"payload too large (limit {LIMIT} bytes)"}
 
@@ -34,7 +34,7 @@ def chunked(body: bytes) -> Iterator[bytes]:
 
 
 def stored(settings: Settings) -> list[str]:
-    return sorted(path.name for path in settings.data_dir.iterdir())
+    return stored_files(settings)
 
 
 # --- creating pages ------------------------------------------------------- #

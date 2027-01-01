@@ -51,6 +51,12 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     return config.settings
 
 
+def stored_files(settings: Settings) -> list[str]:
+    """What a test left in the data dir, without the folder database made at startup."""
+    names = (path.name for path in settings.data_dir.iterdir())
+    return sorted(name for name in names if not name.startswith("folders.sqlite3"))
+
+
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
     """An unauthenticated client; pass ``headers=AUTH`` for write access."""

@@ -68,6 +68,9 @@ def test_openapi_lists_only_the_json_api(client: TestClient) -> None:
         "/api/files",
         "/api/files/{slug}",
         "/api/files/{slug}/password",
+        "/api/folders",
+        "/api/folders/{slug}",
+        "/api/folders/{slug}/pages/{page_slug}",
         "/api/traces",
         "/api/traces/{trace_id}",
     }
