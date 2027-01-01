@@ -7,11 +7,13 @@
         fileInput = $("file"), slug = $("slug"), password = $("password"), submit = $("submit"),
         resultLink = $("resultLink"), openLink = $("openLink"),
         pageList = $("pageList"), pagesTitle = $("pagesTitle"), rep = $("rep"),
+        statsView = $("statsView"), statsTitle = $("statsTitle"), statsNote = $("statsNote"), statsBody = $("statsBody"), period = $("period"),
         folderList = $("folderList"), foldersTitle = $("foldersTitle"), folderForm = $("folderForm"), folderSlug = $("folderSlug");
 
   let selectedFile = null, repSlug = null;
   let files = [], total = 0, folders = [];
   let authed = false, loaded = false, loads = 0;
+  let order = "name"; // or "opens"
   let highlight = ""; // the page just published or replaced
   let loadError = ""; // what the status line says about the last load, if it failed
 
@@ -27,7 +29,8 @@
     const [value, unit] = n < 1048576 ? [n / 1024, " KB"] : [n / 1048576, " MB"];
     return (value < 10 ? value.toFixed(1) : Math.round(value)) + unit;
   };
-  const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+  const fmt = (n) => n.toLocaleString("en");
+  const plural = (n, word) => fmt(n) + " " + word + (n === 1 ? "" : "s");
 
   // Names and file names only ever go in as text.
   function el(tag, className, ...children) {
@@ -100,19 +103,30 @@
 
   // --- views ---------------------------------------------------------------
   // "#prompts" is always reachable. Anything else is the app, or the sign-in form.
+  const statsSlug = () => (location.hash.match(/^#stats\/([\w-]+)$/) || ["", ""])[1];
   function applyView() {
-    const onPrompts = location.hash === "#prompts";
+    const onPrompts = location.hash === "#prompts", onStats = !!statsSlug();
     promptsView.hidden = !onPrompts;
     loginView.hidden = onPrompts || authed;
-    appView.hidden = onPrompts || !authed;
+    statsView.hidden = onPrompts || !authed || !onStats;
+    appView.hidden = onPrompts || !authed || onStats;
     signout.hidden = !authed;
-    foot.hidden = !onPrompts && (!authed || (loaded && !files.length));
+    foot.hidden = !onPrompts && (!authed || onStats || (loaded && !files.length));
     [[tabPages, !onPrompts], [tabPrompts, onPrompts]].forEach(([tab, on]) => {
       if (on) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current");
     });
     if (!loginView.hidden) loginKey.focus();
   }
-  window.addEventListener("hashchange", () => { closeMenu(); applyView(); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", () => {
+    const from = stats.slug;
+    closeMenu(); applyView(); window.scrollTo(0, 0);
+    if (!statsView.hidden) return openStats();
+    closeStats();
+    if (!from || appView.hidden) return;
+    // Back in the list, at the page we came from, with its newest count.
+    ($("page-opens-" + from) || pagesTitle).focus();
+    loadPages();
+  });
 
   function setHost(host) { document.querySelectorAll(".host").forEach((node) => { node.textContent = host + "/"; }); }
 
@@ -121,15 +135,16 @@
     setStatus(""); setLoginNote("");
     setFile(null); slug.value = ""; password.value = "";
     files = []; folders = []; loaded = false; highlight = "";
-    closeMenu(); closePanel(); pageList.replaceChildren(); folderList.replaceChildren();
+    closeMenu(); closePanel(); closeStats(); pageList.replaceChildren(); folderList.replaceChildren();
     applyView();
   }
   function showApp() {
     authed = true;
     pageList.replaceChildren(el("p", "msg", "Loading…"));
-    $("pagesSome").hidden = false; $("pagesNone").hidden = true;
+    $("pagesSome").hidden = false; $("pagesNone").hidden = true; $("order").hidden = true;
     applyView();
     loadPages();
+    if (!statsView.hidden) openStats();
   }
 
   // --- login / logout ------------------------------------------------------
@@ -195,7 +210,10 @@
     const label = btn.dataset.label || (btn.dataset.label = btn.lastChild.textContent);
     btn.style.minWidth = btn.offsetWidth + "px"; // "Copied" is shorter: don't let the row jump
     try { await navigator.clipboard.writeText(text); btn.lastChild.textContent = $("said").textContent = "Copied"; }
-    catch (_) { btn.lastChild.textContent = "Copy failed"; setStatus("Couldn't copy. This needs HTTPS and your browser's permission.", true); }
+    catch (_) {
+      btn.lastChild.textContent = "Copy failed"; setStatus("Couldn't copy. This needs HTTPS and your browser's permission.", true);
+      if (appView.hidden) $("said").textContent = statusEl.textContent; // the status line is hidden with the app
+    }
     setTimeout(() => { btn.lastChild.textContent = label; btn.style.minWidth = ""; $("said").textContent = ""; }, 1400);
   }
   $("copy").addEventListener("click", (e) => copyText(resultLink.href, e.currentTarget));
@@ -251,7 +269,8 @@
     items.forEach((item) => {
       if (!item) { const line = el("div", "hr"); line.setAttribute("role", "separator"); box.append(line); return; }
       const node = el(item.href ? "a" : "button", "mi" + (item.danger ? " rd" : ""));
-      if (item.href) { node.href = item.href; node.target = "_blank"; node.rel = "noopener"; } else node.type = "button";
+      if (item.href) node.href = item.href; else node.type = "button";
+      if (item.href && !item.href.startsWith("#")) { node.target = "_blank"; node.rel = "noopener"; }
       node.tabIndex = -1;
       if ("checked" in item) {
         node.setAttribute("role", "menuitemradio"); node.setAttribute("aria-checked", String(item.checked));
@@ -369,6 +388,16 @@
     return el("span", "fs", pick);
   }
 
+  // How often a page was opened, as a link to its stats. Without counts, its size.
+  const counted = (item) => typeof item.opens === "number";
+  function opensOrSize(item) {
+    if (!counted(item)) return el("span", "sz", fmtSize(item.size));
+    const node = el("a", "g op" + (item.opens ? "" : " zero"), icon("bars"), item.opens ? plural(item.opens, "open") : "None yet");
+    node.id = "page-opens-" + item.slug; node.href = "#stats/" + item.slug;
+    node.setAttribute("aria-label", "Stats for " + item.slug + ": " + plural(item.opens, "open"));
+    return node;
+  }
+
   function pageRow(item) {
     const name = "/" + item.slug, more = "page-more-" + item.slug;
     const title = el("span", "name", link(name, item.url));
@@ -378,9 +407,10 @@
       title.append(lock);
     }
     const folder = folders.find((f) => f.pages.some((page) => page.slug === item.slug));
-    const row = el("div", "p" + (item.slug === highlight ? " new" : ""), title, el("span", "sz", fmtSize(item.size)), folderPicker(item, folder ? folder.slug : ""));
+    const row = el("div", "p" + (item.slug === highlight ? " new" : ""), title, opensOrSize(item), folderPicker(item, folder ? folder.slug : ""));
     row.append(rowActions(item, item.slug, more, [
       { label: "Open page", icon: "open", href: item.url },
+      ...(counted(item) ? [{ label: "See stats", icon: "bars", href: "#stats/" + item.slug }] : []),
       { label: "Replace file", icon: "replace", run: () => { repSlug = item.slug; rep.value = ""; rep.click(); } },
       { label: item.protected ? "Change password" : "Set a password", icon: "lock", run: () => editPassword(item, row, more) },
       null,
@@ -427,7 +457,9 @@
     const focused = menu ? menu.opener.id : panel ? panel.opener : document.activeElement && document.activeElement.id;
     closeMenu(); closePanel();
     $("pagesSome").hidden = !files.length; $("pagesNone").hidden = !!files.length;
-    pageList.replaceChildren(...files.map(pageRow));
+    $("order").hidden = !files.some(counted);
+    const byOpens = (a, b) => (b.opens || 0) - (a.opens || 0);
+    pageList.replaceChildren(...(order === "opens" ? [...files].sort(byOpens) : files).map(pageRow));
     if (total > files.length) pageList.append(el("p", "msg", "Showing " + files.length + " of " + total + "."));
     folderList.hidden = !folders.length;
     folderList.replaceChildren(...folders.map(folderRow));
@@ -466,6 +498,17 @@
   }
   document.querySelectorAll(".refresh").forEach((node) => node.addEventListener("click", loadPages));
 
+  // Buttons of which one is on. `pick` gets the button that was clicked.
+  function choice(group, pick) {
+    group.addEventListener("click", (e) => {
+      const chosen = e.target.closest("button");
+      if (!chosen) return;
+      group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === chosen)));
+      pick(chosen);
+    });
+  }
+  choice($("order"), (chosen) => { order = chosen.dataset.by; render(); });
+
   rep.addEventListener("change", () => {
     const f = rep.files[0], target = repSlug;
     repSlug = null;
@@ -489,6 +532,262 @@
       loadPages();
     } catch (_) { setStatus(NETWORK, true); }
   });
+
+  // --- stats ---------------------------------------------------------------
+  // A year is 52 whole weeks, so that no bar stands for a single day.
+  const PERIODS = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [364, "1 year", "year"]];
+  const stats = { slug: "", url: "", days: 30, loads: 0 };
+  const countsUtm = document.body.dataset.utm === "on";
+
+  PERIODS.forEach(([days, label]) => {
+    const node = button("", label, () => {});
+    node.dataset.days = days;
+    node.setAttribute("aria-pressed", String(days === stats.days));
+    period.append(node);
+  });
+  choice(period, (chosen) => { stats.days = Number(chosen.dataset.days); loadStats(); });
+  // The button goes away while loading, and so does what was said before.
+  $("statsRetry").addEventListener("click", () => { statsBody.replaceChildren(); statsTitle.focus(); loadStats(); });
+  $("statsCopy").addEventListener("click", (e) => copyText(stats.url, e.currentTarget));
+
+  // Days come as "2027-01-01" and are in UTC.
+  const inUtc = (day, options) => new Date(day + "T00:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", ...options });
+  const fmtDay = (day) => inUtc(day, { day: "numeric", month: "short" });
+
+  function closeStats() { stats.slug = ""; stats.loads++; statsBody.replaceChildren(); }
+  function openStats() {
+    closeStats();
+    stats.slug = $("statsSlug").textContent = statsSlug();
+    const page = files.find((file) => file.slug === stats.slug);
+    setStatsUrl(page ? page.url : new URL("/" + stats.slug, location.href).href);
+    period.hidden = true;
+    statsTitle.focus();
+    loadStats();
+  }
+  function setStatsUrl(url) { stats.url = $("statsOpen").href = url; }
+
+  async function loadStats() {
+    const mine = ++stats.loads, { slug: name, days } = stats;
+    const stale = () => mine !== stats.loads || !authed;
+    const say = (text, bad) => { statsNote.textContent = text; statsNote.classList.toggle("bad-news", !!bad); };
+    const failed = (text, retry, ...body) => {
+      const hadFocus = period.contains(document.activeElement);
+      say(text, true); period.hidden = true; $("statsRetry").hidden = !retry;
+      statsBody.replaceChildren(...body);
+      if (hadFocus) (retry ? $("statsRetry") : statsTitle).focus();
+    };
+    if (!statsBody.firstChild) say("Loading…");
+    $("statsLinks").hidden = false; $("statsRetry").hidden = true;
+    statsBody.setAttribute("aria-busy", "true");
+    try {
+      // The second answer goes back twice as far, to compare with the period before.
+      const path = filePath(name) + "/stats?days=";
+      const [res, longer] = await Promise.all([api(path + days), api(path + days * 2)]);
+      const data = await res.json().catch(() => ({}));
+      const both = longer.ok ? await longer.json() : null;
+      if (stale()) return;
+      if (res.status === 401) return onAuthLost();
+      if (res.status === 404 || res.status === 400) { // 400: no page can have this name
+        const off = res.status === 404 && data.detail !== "not found";
+        $("statsLinks").hidden = !off;
+        return failed(off ? "This server doesn't count opens." : "There is no page with this name.");
+      }
+      if (!res.ok) {
+        return failed("The stats can't be read right now.", true,
+          card("The page itself still works", el("p", "", "Visitors can open it as usual. Only its numbers are missing for the moment.")));
+      }
+      setStatsUrl(data.url);
+      period.hidden = !data.total_opens;
+      say(data.total_opens ? plural(data.total_opens, "open") + " in all. Last opened " + lastOpened(data) + "." : "No opens yet.");
+      // Only with still older opens: otherwise counting may have begun within that period.
+      const before = both && both.total_opens > both.opens
+        ? both.daily.reduce((sum, d) => sum + (d.day < data.daily[0].day ? d.opens : 0), 0) : null;
+      // Another period of the same page: the open table and a typed name stay.
+      const tableOpen = !!statsBody.querySelector("details[open]"), typed = $("utmSource") ? $("utmSource").value : "";
+      statsBody.replaceChildren(...(data.total_opens ? statsParts(data, before) : neverOpened()));
+      if (tableOpen && statsBody.querySelector("details")) statsBody.querySelector("details").open = true;
+      if (typed && $("utmSource")) $("utmSource").value = typed;
+    } catch (_) { if (!stale()) failed(NETWORK, true); }
+    finally { if (!stale()) statsBody.removeAttribute("aria-busy"); }
+  }
+
+  function lastOpened({ last_opened: last, daily }) {
+    const today = daily[daily.length - 1].day;
+    if (last === today) return "today";
+    if (daily.length > 1 && last === daily[daily.length - 2].day) return "yesterday";
+    return "on " + fmtDay(last) + (last.slice(0, 4) === today.slice(0, 4) ? "" : " " + last.slice(0, 4));
+  }
+
+  const card = (title, ...children) => el("section", "cd", el("h2", "", title), ...children);
+  const NOT_COUNTED = "Bots and your own opens while you are signed in are not counted, and a repeat open within a minute may not be. Days are in UTC. Nothing that identifies a visitor is stored.";
+
+  function neverOpened() {
+    const cards = [card("Nobody has opened it yet",
+      el("p", "", "Send somebody the link and come back. Each open shows up here straight away."),
+      el("p", "", "Your own opens don't count while you are signed in. To see one counted, open the link in a private window."))];
+    if (countsUtm) cards.push(card("Find out which link works", el("p", "", "Name the link for each place you share it, and you see the opens of each one."), tagForm()));
+    return [el("div", "two", ...cards), el("p", "small", NOT_COUNTED)];
+  }
+
+  function statsParts(data, before) {
+    const [, label, name = label] = PERIODS.find(([days]) => days === data.days);
+    const weekly = data.days > 30, every = weekly ? "week" : "day";
+    const bars = inGroups(data.daily, weekly ? 7 : 1);
+    const change = data.opens - before;
+    const than = before === null || !(before || data.opens) ? "" : (change ? fmt(Math.abs(change)) + (change > 0 ? " more than" : " fewer than") : "As many as") + " the " + name + " before";
+    const opens = el("div", "", el("span", "", "Opens"), el("b", data.opens < 1e5 ? "h" : "h long", fmt(data.opens)));
+    if (than) opens.append(el("p", "than near", than));
+    const figures = el("div", "fig", opens, el("div", "", el("span", "", "Visitors"), el("b", "", fmt(data.visitors))));
+    const main = el("section", "cd");
+    main.setAttribute("aria-label", "Opens in the last " + name);
+    main.append(el("div", "big", figures, data.opens ? chart(bars, every) : el("p", "none", "Nobody opened this page in the last " + name + ".")));
+    if (than) main.append(el("p", "than far", than)); // under the chart on a phone
+    const note = el("p", "small", "Visitors are approximate: somebody who comes back on another day counts again. " + NOT_COUNTED);
+    if (!data.opens) return [main, note];
+
+    main.append(table(bars, every));
+    const named = data.referrers.reduce((sum, entry) => sum + entry.opens, 0);
+    // The server sends the 20 most frequent names, so a full list may leave some out.
+    const rest = data.referrers.length < 20 ? "Opened directly, or not known" : "All others, or not known";
+    const links = [card("Linked from", ...ranked(data.referrers, "m", [rest, data.opens - named]))];
+    if (countsUtm || data.utm_sources.length) {
+      links.push(card("Your tagged links", ...ranked(data.utm_sources, "m"),
+        ...(countsUtm ? [el("p", "", "Name the link you share, and its opens are counted here."), tagForm()] : [])));
+    }
+    const parts = [main, el("div", "two", ...links)];
+    const devices = data.devices.map(({ name, opens }) => ({ name: name[0].toUpperCase() + name.slice(1), opens }));
+    const kinds = [["Devices", devices], ["Browsers", data.browsers], ["Systems", data.systems]].filter(([, names]) => names.length);
+    if (kinds.length) parts.push(el("div", "three", ...kinds.map(([title, names]) => card(title, ...ranked(names, "")))));
+    return [...parts, note];
+  }
+
+  // Days, or weeks counted back from today. The first week can be a shorter one.
+  function inGroups(daily, size) {
+    const groups = [];
+    for (let end = daily.length; end > 0; end -= size) {
+      const days = daily.slice(Math.max(0, end - size), end), first = days[0].day, last = days[days.length - 1].day;
+      const sum = (key) => days.reduce((total, d) => total + d[key], 0);
+      groups.unshift({
+        start: fmtDay(first), opens: sum("opens"), visitors: sum("visitors"),
+        when: size === 1 ? inUtc(first, { weekday: "long" }) + ", " + fmtDay(first) : fmtDay(first) + " to " + fmtDay(last),
+      });
+    }
+    return groups;
+  }
+
+  // The round number at the top of the chart. Half of it is a whole number, too.
+  function roundUp(most) {
+    for (let unit = 1; ; unit *= 10) {
+      const top = [2, 4, 6, 8, 10, 12, 16].find((n) => n * unit >= most);
+      if (top) return top * unit;
+    }
+  }
+
+  let hideTip = () => {};
+  function chart(bars, every) {
+    const n = bars.length, top = roundUp(Math.max(...bars.map((bar) => bar.opens)));
+    const peak = bars.reduce((best, bar, i) => (bar.opens > bars[best].opens ? i : best), 0);
+    const labelEvery = { 7: 1, 30: 7, 13: 3, 52: 8 }[n];
+    const plot = el("div", "pl" + (n > 7 ? " many" : "")), tip = el("div", "tp");
+    bars.forEach((bar, i) => {
+      const column = el("div", "br"), slot = el("div", "sl", column);
+      column.style.height = bar.opens / top * 100 + "%";
+      if (i === peak) {
+        const label = el("span", "pk", fmt(bar.opens));
+        label.style.bottom = "calc(" + bar.opens / top * 100 + "% + 6px)";
+        slot.append(label);
+      }
+      if ((n - 1 - i) % labelEvery === 0) slot.append(el("span", "x", bar.start));
+      if (i === 0 || i === n - 1) slot.append(el("span", "x end", bar.start)); // all a phone has room for
+      plot.append(slot);
+    });
+    const axis = [1, 0.5, 0].map((part) => {
+      const line = el("div", "y", el("span", "", fmt(top * part)));
+      line.style.top = "calc(22px + (100% - 48px) * " + (1 - part) + ")";
+      return line;
+    });
+    const box = el("div", "ch", ...axis, plot);
+    box.style.setProperty("--axis", Math.max(20, fmt(top).length * 8) + "px");
+    box.setAttribute("role", "img");
+    box.setAttribute("aria-label", "Opens each " + every + ". Most: " + fmt(bars[peak].opens) + ", " + bars[peak].when + ". All numbers are in the table below.");
+
+    // Works for a mouse and for a finger that slides over the bars.
+    const point = (e) => {
+      const area = plot.getBoundingClientRect(), width = area.width / n;
+      const i = Math.min(n - 1, Math.max(0, Math.floor((e.clientX - area.left) / width))), slot = plot.children[i];
+      if (slot.classList.contains("on")) return;
+      hideTip();
+      slot.classList.add("on"); plot.classList.add("at");
+      tip.replaceChildren(el("b", "", plural(bars[i].opens, "open")), el("span", "", bars[i].when), el("span", "", plural(bars[i].visitors, "visitor")));
+      plot.after(tip);
+      // Above the bar, or beside it where the totals are above the chart.
+      const middle = (i + 0.5) * width, beside = width / 2 + 8, room = plot.offsetLeft;
+      let left = middle - tip.offsetWidth / 2;
+      if (window.innerWidth <= 1099) left = middle + beside + tip.offsetWidth <= area.width ? middle + beside : middle - beside - tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(left + room, 0), room + area.width - tip.offsetWidth) + "px";
+      hideTip = () => { slot.classList.remove("on"); plot.classList.remove("at"); tip.remove(); hideTip = () => {}; };
+    };
+    plot.addEventListener("pointermove", point);
+    plot.addEventListener("pointerdown", point);
+    plot.addEventListener("pointercancel", () => hideTip()); // the finger scrolls the page instead
+    plot.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideTip(); });
+    return box;
+  }
+  // A finger leaves no "pointerleave" worth acting on: the next tap elsewhere hides the tip.
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".pl")) hideTip(); }, true);
+
+  function table(bars, every) {
+    const title = every === "day" ? "Day" : "Week";
+    const head = el("tr", "", ...[title, "Opens", "Visitors"].map((name) => { const th = el("th", "", name); th.scope = "col"; return th; }));
+    const lines = [...bars].reverse().map((bar) => el("tr", "", el("td", "", bar.when), el("td", "", fmt(bar.opens)), el("td", "", fmt(bar.visitors))));
+    return el("details", "", el("summary", "", "Show the numbers for each " + every), el("table", "", el("thead", "", head), el("tbody", "", ...lines)));
+  }
+
+  // Names with a bar each, the longest first. `rest` is the opens that have no name.
+  function ranked(names, className, rest) {
+    const most = Math.max(...names.map((entry) => entry.opens), rest ? rest[1] : 0);
+    const line = (name, opens, kind) => {
+      const fill = el("i"), text = el("span", kind, name);
+      fill.style.width = Math.max(opens / most * 100, 2) + "%"; text.title = name;
+      return el("li", "", fill, text, el("span", "", fmt(opens)));
+    };
+    const lines = names.map(({ name, opens }) => line(name === "other" ? "Other" : name, opens, className));
+    const SHOWN = 6, extra = lines.length > SHOWN ? lines.slice(SHOWN - 1) : [];
+    extra.forEach((node) => { node.hidden = true; });
+    if (rest && rest[1] > 0) { lines.push(line(rest[0], rest[1], "")); lines[lines.length - 1].className = "rest"; }
+    const parts = lines.length ? [el("ul", "rk", ...lines)] : [];
+    if (extra.length) {
+      const more = button("g more", "Show " + extra.length + " more", () => {
+        extra.forEach((node) => { node.hidden = false; });
+        more.remove();
+        extra[0].tabIndex = -1; extra[0].focus(); // the button had the focus
+      });
+      parts.push(more);
+    }
+    return parts;
+  }
+
+  // Copies the page's link with a name on it, which the server then counts.
+  function tagForm() {
+    const ask = el("form", "ff tg"), label = el("label", "m", "?utm_source="), input = el("input", "m"), copy = el("button", "b b2", "Copy link");
+    const wrong = el("p", "err");
+    label.htmlFor = input.id = "utmSource"; wrong.id = "utmWrong"; wrong.setAttribute("role", "alert");
+    input.type = "text"; input.placeholder = "newsletter"; input.autocomplete = "off"; input.autocapitalize = "off"; input.spellcheck = false;
+    input.setAttribute("aria-label", "Name for this link"); input.setAttribute("aria-describedby", wrong.id);
+    copy.type = "submit";
+    input.addEventListener("input", () => { wrong.textContent = ""; });
+    ask.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      // The same names as the server counts: see _SOURCE in app/analytics.py.
+      const ok = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,59}$/u.test(name);
+      wrong.textContent = ok ? "" : name ? "Use up to 60 letters, numbers, spaces, dots, - and _." : "Give the link a name first, such as newsletter.";
+      if (!ok) return input.focus();
+      copyText(stats.url + "?utm_source=" + encodeURIComponent(name), copy);
+    });
+    ask.append(label, input, copy);
+    return el("div", "", ask, wrong);
+  }
 
   // --- prompts -------------------------------------------------------------
   const PROMPTS = [

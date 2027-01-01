@@ -174,6 +174,97 @@
   .ff input { flex: 1; min-width: 0; width: 100%; height: 44px; border: 0; outline: 0; padding: 0; background: transparent; color: var(--accent); font-size: 16px; }
   .ff input::placeholder { color: var(--ghost); opacity: 1; }
 
+  /* A choice of two or more, such as the order of the list */
+  .sg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--fill); }
+  .sg button {
+    position: relative; min-height: 38px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--ink);
+    font: 400 15px var(--sans); letter-spacing: -0.01em; white-space: nowrap; cursor: pointer; transition: background-color 0.18s ease;
+  }
+  .sg button::after { content: ""; position: absolute; inset: -3px 0; }
+  .sg button:hover { background: rgba(38,37,30,0.06); }
+  .sg button[aria-pressed="true"] { background: #fff; font-weight: 500; box-shadow: 0 1px 3px rgba(38,37,30,0.18); }
+  .sg button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .order { display: flex; align-items: center; gap: 8px; margin: -5px 0; }
+
+  /* Opens in the list. They need more room than a file size. */
+  .p:has(.op) { grid-template-columns: minmax(0, 1fr) minmax(128px, max-content) 136px auto; }
+  .op { justify-content: flex-end; padding: 0 10px; color: var(--ink); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .op .ic { color: var(--accent); }
+  .op:hover { background: var(--fill); }
+  .op.zero, .op.zero .ic { color: var(--ink-2); }
+
+  /* Stats */
+  .back { margin: 0 0 10px -12px; }
+  #statsTitle { outline: 0; }
+  #statsTitle > span { overflow-wrap: anywhere; }
+  #statsSlug { color: var(--accent); }
+  .bad-news { color: var(--red-text); font-weight: 500; }
+  #statsBody { display: grid; gap: 16px; margin-top: 16px; transition: opacity 0.18s ease; }
+  #statsBody:empty { display: none; }
+  #statsBody[aria-busy="true"] { opacity: 0.55; }
+  .cd { min-width: 0; padding: 26px; border-radius: 26px; background: var(--card); }
+  .cd h2 { margin: 0 0 14px; font-size: 20px; line-height: 1.3; letter-spacing: -0.02em; }
+  .cd p + p { margin-top: 12px; }
+  .two, .three { display: grid; gap: 16px; }
+  .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .two > :only-child { grid-column: 1 / -1; }
+  .big { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 28px 40px; }
+  .fig { display: flex; flex-direction: column; gap: 22px; }
+  .fig span { display: block; margin-bottom: 6px; }
+  .fig b { display: block; font-size: 34px; letter-spacing: -0.045em; line-height: 1; }
+  .fig .h { font-size: clamp(48px, 5vw, 72px); }
+  .fig .h.long { font-size: 44px; }
+  .than { margin-top: 10px; color: var(--ink-2); font-size: 15px; }
+  .far { display: none; }
+  .none { align-self: center; color: var(--ink-2); }
+
+  .ch { position: relative; min-width: 0; padding: 22px 0 26px calc(var(--axis) + 10px); }
+  .y { position: absolute; left: 0; right: 0; height: 0; color: var(--ink-2); font-size: 13px; line-height: 0; font-variant-numeric: tabular-nums; }
+  .y::after { content: ""; position: absolute; left: calc(var(--axis) + 10px); right: 0; top: 0; height: 1px; background: rgba(38,37,30,0.1); }
+  .y span { display: block; width: var(--axis); text-align: right; }
+  .pl { position: relative; display: flex; height: 212px; touch-action: pan-y; }
+  .sl { position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; }
+  .br { width: calc(100% - 2px); max-width: 24px; border-radius: 4px 4px 0 0; background: var(--accent); transition: background-color 0.12s ease; }
+  .pk { position: absolute; left: 50%; transform: translateX(-50%); font-size: 13px; line-height: 1; font-weight: 500; }
+  .pl.at .br { background: #a9bcee; }
+  .pl.at .on .br { background: var(--accent); }
+  .pl.at .pk { opacity: 0; }
+  .x { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); color: var(--ink-2); font-size: 13px; line-height: 1; white-space: nowrap; }
+  .many .sl:last-child .x { left: auto; right: 0; transform: none; }
+  .x.end { display: none; }
+  .tp {
+    position: absolute; z-index: 3; bottom: calc(100% - 4px); padding: 10px 14px; border-radius: 16px; white-space: nowrap; pointer-events: none;
+    background: rgba(252,251,250,0.86); -webkit-backdrop-filter: blur(28px) saturate(1.8); backdrop-filter: blur(28px) saturate(1.8);
+    box-shadow: 0 0 0 1px rgba(38,37,30,0.08), 0 10px 30px rgba(38,37,30,0.2); font-size: 14px; line-height: 1.45;
+  }
+  .tp b { display: block; font-size: 17px; letter-spacing: -0.02em; }
+  .tp span { display: block; }
+
+  .rk { display: flex; flex-direction: column; gap: 4px; margin: 0 -10px; padding: 0; list-style: none; }
+  .rk li:focus { outline: 0; }
+  .rk li:focus-visible { outline: 3px solid var(--accent); }
+  .rk li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; padding: 0 10px; }
+  .rk i { position: absolute; inset: 0 auto 0 0; border-radius: 4px 10px 10px 4px; background: #dfe7fa; }
+  .rk .rest i { background: #ecebe8; }
+  .rk span { position: relative; font-variant-numeric: tabular-nums; }
+  .rk span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .more { margin: 8px 0 0 -12px; }
+  .rk + p { margin-top: 18px; }
+  .tg { margin: 16px -10px 0; background: var(--strip); }
+  .tg + .err { margin-top: 10px; color: var(--red-text); font-weight: 500; }
+  .tg + .err:empty { display: none; }
+  details { margin-top: 18px; }
+  summary { display: inline-flex; align-items: center; min-height: 36px; margin-left: -12px; padding: 0 12px; border-radius: 999px; color: var(--accent-text); font-weight: 500; font-size: 15px; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover { background: rgba(36,86,214,0.1); }
+  summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  table { width: 100%; max-width: 420px; margin-top: 10px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 0; border-bottom: 1px solid rgba(38,37,30,0.1); text-align: right; }
+  th { color: var(--ink-2); font-weight: 400; }
+  th:first-child, td:first-child { text-align: left; }
+  .small { margin-top: 16px; max-width: 92ch; color: #4f4d44; font-size: 15px; }
+
   /* Menus */
   .mn {
     position: absolute; z-index: 6; top: calc(100% + 8px); min-width: 212px; max-width: min(320px, calc(100vw - 56px)); max-height: min(340px, 60vh);
@@ -216,9 +307,35 @@
   .foot { margin-top: 52px; font-size: 14px; overflow-wrap: anywhere; color: #4f4d44; }
   .foot span { color: var(--accent); }
 
-  @media (max-width: 1099px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 1279px) { .cols:has(.op) { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 1099px) {
+    .cols, .big { grid-template-columns: minmax(0, 1fr); }
+    .fig { flex-flow: row wrap; align-items: flex-end; gap: 20px 48px; }
+    .tp { bottom: auto; top: -6px; }
+  }
+  @media (max-width: 900px) { .two { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 760px) {
-    .p { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 14px 12px 12px 18px; }
+    .p, .p:has(.op) { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 14px 12px 12px 18px; }
+    .op { padding: 0 6px; }
+    .lw { flex-wrap: wrap; gap: 12px; }
+    .order:has(.sg:not([hidden])) { width: 100%; justify-content: space-between; margin: 0; }
+    .sg button { min-height: 42px; }
+    .sg button::after { inset: -1px 0; }
+    .sub .sg { display: flex; width: 100%; }
+    .sub .sg button { flex: 1; padding: 0 4px; }
+    .cd { padding: 20px 18px; }
+    .three { grid-template-columns: minmax(0, 1fr); }
+    .fig { justify-content: space-between; gap: 20px 28px; }
+    .near { display: none; }
+    .far { display: block; }
+    .pl { height: 168px; }
+    .x { display: none; }
+    .x.end { display: block; }
+    .sl:first-child .x.end { left: 0; transform: none; }
+    .sl:last-child .x.end { left: auto; right: 0; transform: none; }
+    .tg { padding-left: 14px; }
+    .tg label, .tg input { font-size: 15px; }
+    summary { min-height: 44px; }
     .name a, .f > a { white-space: normal; overflow-wrap: anywhere; }
     .p .sz { text-align: right; padding-right: 6px; }
     .p .fs { margin-left: -6px; }
@@ -242,15 +359,19 @@
     .status { margin-left: 0; }
     .note { margin-left: 16px; }
   }
-  @media (max-width: 374px) { .head { flex-wrap: wrap; gap: 0; height: auto; padding-block: 12px 8px; } }
+  @media (max-width: 374px) {
+    .head { flex-wrap: wrap; gap: 0; height: auto; padding-block: 12px 8px; }
+    .tg { flex-wrap: wrap; border-radius: 26px; }
+    .tg .b { flex: 1 0 100%; }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .b, .g, .pop, .i, .ff { transition: none; }
+    .b, .g, .pop, .i, .ff, .sg button, .br, #statsBody { transition: none; }
     .b:active, .g:active, .pop:active { transform: none; }
     .mn { animation: none; }
   }
 </style>
 </head>
-<body>
+<body data-utm="{{UTM}}">
   <svg hidden>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11" /></symbol>
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M7 17L17 7M8.5 7H17v8.5" /></symbol>
@@ -263,6 +384,8 @@
     <symbol id="i-tick" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></symbol>
     <symbol id="i-replace" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></symbol>
     <symbol id="i-bin" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7" /></symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24"><path d="M5 20v-6M12 20V5M19 20v-10" /></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5.5L8.5 12l6.5 6.5" /></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
   </svg>
 
@@ -344,9 +467,15 @@
       <div class="cols">
         <section aria-labelledby="pagesTitle">
           <div id="pagesSome">
-            <div class="lh">
+            <div class="lh lw">
               <h1 class="t" id="pagesTitle" tabindex="-1">Your pages</h1>
-              <button type="button" class="g refresh"><svg class="ic s" aria-hidden="true"><use href="#i-refresh" /></svg>Refresh</button>
+              <div class="order">
+                <div class="sg" id="order" role="group" aria-label="Order" hidden>
+                  <button type="button" data-by="name" aria-pressed="true">Name</button>
+                  <button type="button" data-by="opens" aria-pressed="false">Most opened</button>
+                </div>
+                <button type="button" class="b b2 sm dots refresh" aria-label="Refresh" title="Refresh"><svg class="ic s" aria-hidden="true"><use href="#i-refresh" /></svg></button>
+              </div>
             </div>
             <div id="pageList" class="gr"><p class="msg">Loading…</p></div>
           </div>
@@ -378,6 +507,26 @@
           </form>
         </section>
       </div>
+    </div>
+
+    <!-- One page's stats (#stats/page-name) -->
+    <div id="statsView" hidden>
+      <a class="g back" href="#pages"><svg class="ic s" aria-hidden="true"><use href="#i-back" /></svg>Your pages</a>
+      <div class="bar">
+        <div class="top">
+          <h1 class="adr" id="statsTitle" tabindex="-1"><span><span class="host"></span><span id="statsSlug"></span></span></h1>
+          <div class="pair" id="statsLinks">
+            <button type="button" class="b b1 xl" id="statsCopy">Copy link</button>
+            <a class="b b2 xl" id="statsOpen" href="#" target="_blank" rel="noopener">Open page</a>
+          </div>
+        </div>
+        <div class="sub">
+          <span class="in" id="statsNote" role="status" aria-live="polite"></span>
+          <div class="sg" id="period" role="group" aria-label="Period" hidden></div>
+          <button type="button" class="b b2" id="statsRetry" hidden>Try again</button>
+        </div>
+      </div>
+      <div id="statsBody"></div>
     </div>
 
     <!-- Prompts (always reachable, signed in or not) -->
