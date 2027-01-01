@@ -19,12 +19,14 @@ class UploadResult(BaseModel):
     url: str
     size: int
     created: bool
+    protected: bool
 
 
 class FileRef(BaseModel):
     slug: str
     url: str
     size: int
+    protected: bool
 
 
 class FileEntry(BaseModel):
@@ -32,6 +34,7 @@ class FileEntry(BaseModel):
     url: str
     size: int
     modified: float
+    protected: bool
 
 
 class FileList(BaseModel):
@@ -40,6 +43,12 @@ class FileList(BaseModel):
     offset: int
     limit: int
     files: list[FileEntry]
+
+
+class PagePassword(BaseModel):
+    slug: str
+    url: str
+    protected: bool
 
 
 class DeleteResult(BaseModel):
