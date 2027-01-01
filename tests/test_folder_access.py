@@ -43,6 +43,17 @@ def test_locked_page_stays_locked_in_a_folder(folder: TestClient) -> None:
     assert folder.get("/secret").status_code == 401
 
 
+def test_folder_page_marks_locked_pages_and_counts(folder: TestClient) -> None:
+    body = folder.get("/f/team").text
+    public, locked = body.split('href="/open"')[1].split('href="/secret"')
+    assert "#i-lock" not in public.split("</li>")[0]
+    assert "#i-lock" in locked.split("</li>")[0]
+    assert "<span>2 pages</span>" in body
+
+    folder.delete("/api/files/secret", headers=AUTH).raise_for_status()
+    assert "<span>1 page</span>" in folder.get("/f/team").text
+
+
 def test_password_change_keeps_the_folder(folder: TestClient) -> None:
     path = "/api/files/secret/password"
     folder.delete(path, headers=AUTH).raise_for_status()

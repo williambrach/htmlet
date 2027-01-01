@@ -21,6 +21,8 @@ api = APIRouter(
 )
 public = APIRouter()
 _TEMPLATE = Path(__file__).parent / "templates" / "folder.html"
+_LOCK = '<svg aria-hidden="true"><use href="#i-lock" /></svg>Password'
+_NEXT = '<svg aria-hidden="true"><use href="#i-next" /></svg>'
 
 
 def folder_entry(request: Request, folder: folders.Folder) -> FolderEntry:
@@ -122,10 +124,11 @@ def serve_folder(slug: str) -> HTMLResponse:
     if not is_valid_slug(slug):
         raise HTTPException(404, "folder not found")
     folder = required_folder(slug)
-    pages = [page for page in folder.pages if storage.exists(page)]
+    pages = [page for name in folder.pages if (page := storage.find_file(name))]
     items = "".join(
-        f'<li><a href="/{escape(page, quote=True)}">'
-        f'<span>{escape(page)}</span><span aria-hidden="true">↗</span></a></li>'
+        f'<li><a href="/{escape(page.slug, quote=True)}">'
+        f'<span class="name">/{escape(page.slug)}</span>'
+        f'<span class="end">{_LOCK if page.protected else ""}{_NEXT}</span></a></li>'
         for page in pages
     )
     if not items:
@@ -133,7 +136,7 @@ def serve_folder(slug: str) -> HTMLResponse:
     content = (
         _TEMPLATE.read_text(encoding="utf-8")
         .replace("{{FOLDER}}", escape(slug))
-        .replace("{{COUNT}}", str(len(pages)))
+        .replace("{{COUNT}}", f"{len(pages)} page{'' if len(pages) == 1 else 's'}")
         .replace("{{PAGES}}", items)
     )
     return HTMLResponse(
