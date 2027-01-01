@@ -44,5 +44,9 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
   variables listed there.
 - **API changes:** the web UI, `client/htmlet.py`, the MCP tools, and
   `skills/htmlet/SKILL.md`, which every instance serves to agents at `/skill.md`.
+- **The split page's link format:** `decode()` in `app/templates/split.html` and
+  `valid_state()` in `app/split.py` must accept the same links.
+- **`publish_split`'s input:** the models in `app/split.py` and the example in
+  `skills/htmlet-split/SKILL.md`.
 - **The CLI** (`client/htmlet.py`) uses only the standard library and supports Python 3.8+.
   The tests run it on 3.15 only.
