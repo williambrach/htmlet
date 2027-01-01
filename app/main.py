@@ -108,7 +108,21 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/api/openapi.json",
 )
-app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
+
+
+class _RevalidatedFiles(StaticFiles):
+    """Static files that browsers check for changes on every load.
+
+    The UI page is never cached, so an old cached script could run against a new page.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:  # noqa: ANN401
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", _RevalidatedFiles(directory=Path(__file__).parent / "static"))
 
 # Public API routes (no auth): login/logout/session.
 public_api = APIRouter(prefix="/api", tags=["auth"])

@@ -329,6 +329,7 @@
       const res = await api("/api/folders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: name }) });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) return onAuthLost();
+      if (res.status === 409) return setStatus("A folder with that name already exists.", true);
       if (!res.ok) return setStatus(friendly(res.status, data, "Create folder"), true);
       folderSlug.value = ""; setStatus("Folder created. Assign pages below, then share its link."); loadPages();
     } catch (_) { setStatus("Network error.", true); }

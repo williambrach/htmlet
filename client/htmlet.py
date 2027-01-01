@@ -86,7 +86,17 @@ def _request(
         sys.exit(f"error: could not reach server: {exc.reason}")
 
 
+def _fail_if_redirected(status: int) -> None:
+    """A redirected change was not made, even though its status is below 400."""
+    if 300 <= status < 400:
+        sys.exit(
+            f"error ({status}): the server address redirects, so nothing was done; "
+            "check HTMLET_SERVER (https instead of http?)"
+        )
+
+
 def _print_json_or_fail(status: int, body: bytes) -> dict:
+    _fail_if_redirected(status)
     try:
         parsed = json.loads(body or b"{}")
     except json.JSONDecodeError:
@@ -226,6 +236,7 @@ def cmd_get(args: argparse.Namespace) -> None:
     # Only a locked page needs the key, so it stays optional here.
     key = args.key or os.environ.get("HTMLET_KEY", "")
     status, body = _request("GET", f"{server}/{args.slug}", key=key)
+    _fail_if_redirected(status)
     if status == 401:
         sys.exit(
             "error (401): this page has a password; fetching it needs a valid "
@@ -463,7 +474,14 @@ def cmd_folder(args: argparse.Namespace) -> None:
             method, f"{server}/api/folders/{folder}/pages/{page}", key=key
         )
     result = _print_json_or_fail(status, body)
-    print(result.get("url", result.get("deleted", args.page if page else args.folder)))
+    done = result.get("deleted" if args.folder_command == "delete" else "url")
+    if done is None:
+        # E.g. a 301 to https, after which urllib sends a POST as a GET.
+        sys.exit(
+            "error: unexpected reply, so the folder may not have changed; check "
+            "HTMLET_SERVER (https instead of http?)"
+        )
+    print(done)
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -5,8 +5,10 @@ from __future__ import annotations
 import getpass
 import io
 import json
+import threading
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,6 +57,60 @@ def test_server_errors_show_their_detail(run: Run, tmp_path: Path) -> None:
         run("upload", str(page))
     with pytest.raises(SystemExit, match=r"error \(404\): not found"):
         run("delete", "missing")
+
+
+@pytest.fixture
+def redirect(server: str) -> Iterator[Callable[[int], str]]:
+    """Start a proxy that only redirects to the server, e.g. from http to https."""
+    proxies: list[HTTPServer] = []
+
+    def _redirect(status: int) -> str:
+        class Proxy(BaseHTTPRequestHandler):
+            def answer(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(status)
+                self.send_header("Location", f"{server}{self.path}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_POST = do_PUT = do_DELETE = answer  # noqa: N815
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        proxy = HTTPServer(("127.0.0.1", 0), Proxy)
+        proxies.append(proxy)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{proxy.server_port}"
+
+    yield _redirect
+    for proxy in proxies:
+        proxy.shutdown()
+        proxy.server_close()
+
+
+@pytest.mark.parametrize(
+    ("status", "command"),
+    [
+        (308, ["folder", "create", "team"]),
+        (308, ["folder", "add", "team", "page"]),
+        (308, ["folder", "remove", "team", "page"]),
+        (308, ["folder", "delete", "team"]),
+        (308, ["password", "page", "--remove"]),
+        (308, ["delete", "page"]),
+        # urllib turns this POST into a GET, which lists the folders instead.
+        (301, ["folder", "create", "team"]),
+    ],
+)
+def test_redirected_change_is_not_reported_as_done(
+    redirect: Callable[[int], str],
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    command: list[str],
+) -> None:
+    with pytest.raises(SystemExit, match="HTMLET_SERVER"):
+        main(["--server", redirect(status), "--key", API_KEY, *command])
+    assert capsys.readouterr().out == ""
 
 
 PASSWORD = "correct horse"

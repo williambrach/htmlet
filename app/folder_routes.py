@@ -96,6 +96,11 @@ def add_folder_page(slug: str, page_slug: str, request: Request) -> FolderEntry:
         raise HTTPException(404, "page not found")
     if not folders.assign(slug, page_slug):
         raise HTTPException(404, "folder not found")
+    # The page may have been deleted since the check above. Its entry must not stay:
+    # a later page with this name would appear in the public folder.
+    if not storage.exists(page_slug):
+        folders.remove_page(page_slug)
+        raise HTTPException(404, "page not found")
     return _entry(request, _required_folder(slug))
 
 
