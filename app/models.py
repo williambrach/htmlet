@@ -37,6 +37,8 @@ class FileEntry(BaseModel):
     size: int
     modified: float
     protected: bool
+    opens: int | None  # None when the server doesn't count them, or can't read them
+    last_opened: str | None  # None for a page that was never opened, too
 
 
 class FileList(BaseModel):
@@ -45,6 +47,37 @@ class FileList(BaseModel):
     offset: int
     limit: int
     files: list[FileEntry]
+
+
+class DayStats(BaseModel):
+    day: str
+    opens: int
+    visitors: int
+
+
+class NameCount(BaseModel):
+    """A name taken from visitors' requests, so it can be anything, and its opens."""
+
+    name: str
+    opens: int
+
+
+class PageStats(BaseModel):
+    """A page's opens over the last ``days`` UTC days; the ``total`` is all-time."""
+
+    slug: str
+    url: str
+    total_opens: int
+    last_opened: str | None
+    days: int
+    opens: int
+    visitors: int  # somebody who comes back on another day counts again
+    daily: list[DayStats]
+    referrers: list[NameCount]
+    utm_sources: list[NameCount]
+    devices: list[NameCount]
+    browsers: list[NameCount]
+    systems: list[NameCount]
 
 
 class PagePassword(BaseModel):

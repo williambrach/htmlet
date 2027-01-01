@@ -152,6 +152,7 @@ def test_tools_are_listed(server: str) -> None:
         "publish_split": None,
         "list_pages": True,
         "get_page": True,
+        "get_page_stats": True,
         "delete_page": None,
         "list_folders": True,
         "create_folder": None,
@@ -353,6 +354,7 @@ def test_read_key_only_gets_the_trace_tools(server: str) -> None:
         ("publish_split", {"receipt": RECEIPT, "slug": "page", "overwrite": True}),
         ("list_pages", {}),
         ("get_page", {"slug": "page"}),
+        ("get_page_stats", {"slug": "page"}),
         ("delete_page", {"slug": "page"}),
     ]
     for tool, arguments in attempts:
@@ -408,6 +410,7 @@ with TestClient(app) as client:
         "delete_folder",
         "delete_page",
         "get_page",
+        "get_page_stats",
         "list_folders",
         "list_pages",
         "publish_page",

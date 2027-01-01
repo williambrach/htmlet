@@ -16,7 +16,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app import config, passwords, storage
+from app import analytics, config, passwords, storage
 from app.config import Settings
 from app.main import app
 
@@ -41,6 +41,8 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
         "base_url": BASE_URL,
         "serve_cache_control": config.DEFAULT_CACHE_CONTROL,
         "content_security_policy": config.DEFAULT_CSP,
+        "analytics": True,
+        "analytics_utm": True,
         "session_max_age": config.DEFAULT_SESSION_MAX_AGE,
         "session_secret": b"test-session-secret",
     }
@@ -48,13 +50,14 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
         monkeypatch.setattr(config.settings, name, value)
     monkeypatch.setattr(storage, "_auto_high", None)  # forget other tests' slugs
     monkeypatch.setattr(passwords, "attempts", passwords.AttemptLimiter())
+    monkeypatch.setattr(analytics, "_today_only", analytics._Today())
     return config.settings
 
 
 def stored_files(settings: Settings) -> list[str]:
-    """What a test left in the data dir, without the folder database made at startup."""
+    """What a test left in the data dir, without the databases made at startup."""
     names = (path.name for path in settings.data_dir.iterdir())
-    return sorted(name for name in names if not name.startswith("folders.sqlite3"))
+    return sorted(name for name in names if ".sqlite3" not in name)
 
 
 @pytest.fixture

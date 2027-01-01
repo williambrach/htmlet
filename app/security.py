@@ -142,7 +142,7 @@ def _b64d(text: str) -> bytes:
 
 def _sign(payload: str) -> str:
     digest = hmac.new(
-        settings.session_secret, payload.encode("ascii"), hashlib.sha256
+        settings.session_secret, payload.encode("utf-8"), hashlib.sha256
     ).digest()
     return _b64e(digest)
 
@@ -161,7 +161,9 @@ def verify_session_token(token: str, now: float | None = None) -> bool:
     if len(parts) != 2:
         return False
     payload, sig = parts
-    if not hmac.compare_digest(sig, _sign(payload)):
+    # Compare bytes: compare_digest raises on non-ASCII strings (see _key_in).
+    expected = _sign(payload).encode("ascii")
+    if not hmac.compare_digest(sig.encode("utf-8"), expected):
         return False
     try:
         claims = json.loads(_b64d(payload))

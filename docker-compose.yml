@@ -35,6 +35,8 @@ services:
       # Optional. Empty means the app's defaults (see .env.example).
       SESSION_SECRET: "${SESSION_SECRET:-}"
       SESSION_MAX_AGE: "${SESSION_MAX_AGE:-}"
+      ANALYTICS: "${ANALYTICS:-}"
+      ANALYTICS_UTM: "${ANALYTICS_UTM:-}"
     volumes:
       # Named volume: created automatically on first `up` with the right ownership
       # (the image ships /data owned by the app user) — zero setup. Inspect with
