@@ -41,13 +41,17 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
 
 - **Python version:** `.python-version` (local and CI) and both `FROM` lines in the
   `Dockerfile`.
-- **Dependencies:** `pyproject.toml` and `uv.lock` are for development and tests. The image
-  installs its own unpinned list from the `Dockerfile`.
+- **Dependencies:** the image installs its own short list from the `Dockerfile`, at the
+  versions in `uv.lock`. A new runtime dependency goes in `pyproject.toml` and in that list.
 - **A new environment variable:** `app/config.py`, `.env.example`, and `environment:` in
   both `docker-compose.yml` and `docs/traefik/docker-compose.yml`. Compose passes only the
   variables listed there.
 - **API changes:** the web UI, `client/htmlet.py`, the MCP tools, and
   `skills/htmlet/SKILL.md`, which every instance serves to agents at `/skill.md`.
+- **The split page's link format:** `decode()` in `app/templates/split.html` and
+  `valid_state()` in `app/split.py` must accept the same links.
+- **`publish_split`'s input:** the models in `app/split.py` and the example in
+  `skills/htmlet-split/SKILL.md`.
 - **Trace size limits:** `MAX_STEP_CHARS` in `app/models.py` and `client/traces.py`.
 - **The CLI** (`client/`) uses only the standard library and supports Python 3.8+.
   The tests run it on 3.15 only.

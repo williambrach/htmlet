@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,11 +20,12 @@ from fastmcp.exceptions import ToolError
 
 from app import traces
 from app.config import Settings
-from app.main import _mcp_auth
+from app.main import _MCP_MAX_READ, _mcp_auth
 from app.models import MAX_STEP_CHARS
 from app.security import ApiKeyVerifier
 
 from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_KEY
+from .test_split import RECEIPT, data_of
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 ACCEPT = {"Accept": "application/json, text/event-stream"}
@@ -42,6 +44,19 @@ def call(server: str, tool: str, *, key: str = API_KEY, **arguments: object) -> 
             return result.structured_content
 
     return asyncio.run(_call())
+
+
+def read_page(server: str, slug: str) -> str:
+    """Call get_page, which returns bare text instead of a structured result."""
+
+    async def _read() -> str:
+        async with connect(server) as client:
+            result = await client.call_tool("get_page", {"slug": slug})
+        assert result.structured_content is None  # the HTML is sent only once
+        [block] = result.content
+        return block.text
+
+    return asyncio.run(_read())
 
 
 # --- access --------------------------------------------------------------- #
@@ -133,6 +148,7 @@ def list_tools(server: str, key: str) -> dict[str, bool | None]:
 def test_tools_are_listed(server: str) -> None:
     assert list_tools(server, API_KEY) == {
         "publish_page": None,
+        "publish_split": None,
         "list_pages": True,
         "get_page": True,
         "delete_page": None,
@@ -152,7 +168,7 @@ def test_publish_read_update_delete(server: str) -> None:
     named = call(server, "publish_page", html="<p>1", slug="report")
     assert named["url"] == f"{BASE_URL}/report"
     call(server, "publish_page", html="<p>2", slug="report", overwrite=True)
-    assert call(server, "get_page", slug="report") == {"result": "<p>2"}
+    assert read_page(server, "report") == "<p>2"
 
     listing = call(server, "list_pages")
     assert [page["slug"] for page in listing["files"]] == ["html-1", "report"]
@@ -166,7 +182,39 @@ def test_publish_does_not_overwrite_by_default(server: str) -> None:
 
     with pytest.raises(ToolError, match="already exists; set overwrite"):
         call(server, "publish_page", html="other", slug="report")
-    assert call(server, "get_page", slug="report") == {"result": "original"}
+    assert read_page(server, "report") == "original"
+
+
+def test_get_page_refuses_pages_too_big_for_a_model(
+    server: str, settings: Settings
+) -> None:
+    (settings.data_dir / "fits.html").write_bytes(b"x" * _MCP_MAX_READ)
+    (settings.data_dir / "big.html").write_bytes(b"x" * (_MCP_MAX_READ + 1))
+
+    assert _MCP_MAX_READ <= 150_000  # the most claude.ai takes from a tool
+    assert len(read_page(server, "fits")) == _MCP_MAX_READ
+    with pytest.raises(ToolError, match=f"too large.*{BASE_URL}/big"):
+        call(server, "get_page", slug="big")
+
+
+def test_publish_split_and_save_the_finished_one(
+    server: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_bytes", 100_000)
+    page = call(server, "publish_split", receipt=RECEIPT)
+    slug = page["slug"]
+    assert re.fullmatch(r"split-bistro-lipa-[0-9a-f]{10}", slug)
+    assert page["url"] == f"{BASE_URL}/{slug}"
+    data = data_of(httpx2.get(f"{server}/{slug}").content)
+    assert data["people"] == ["Ana", "Ben", "Cleo"] and "state" not in data
+
+    state = f"r={data['rev']}&a=4-0.1-1.1.1-0.0.1&t=500&m=eq"
+    link = f"{page['url']}#{state}"
+    update: dict[str, Any] = {"receipt": RECEIPT, "slug": slug, "finished_link": link}
+    with pytest.raises(ToolError, match="set overwrite"):
+        call(server, "publish_split", **update)
+    assert call(server, "publish_split", **update, overwrite=True)["slug"] == slug
+    assert data_of(httpx2.get(f"{server}/{slug}").content)["state"] == state
 
 
 @pytest.mark.parametrize(
@@ -178,6 +226,10 @@ def test_publish_does_not_overwrite_by_default(server: str) -> None:
         ("publish_page", {"html": "x", "slug": "../x"}, "invalid slug"),
         ("publish_page", {"html": "x", "slug": "api", "overwrite": True}, "invalid"),
         ("publish_page", {"html": "x", "slug": "page\n"}, "invalid slug"),
+        ("publish_split", {"receipt": RECEIPT | {"total": 1}}, "add up to 77.99"),
+        ("publish_split", {"receipt": RECEIPT | {"people": ["Ana"]}}, "people"),
+        ("publish_split", {"receipt": RECEIPT, "finished_link": "x"}, "finished_link"),
+        ("publish_split", {"receipt": RECEIPT}, "payload too large"),
         ("get_page", {"slug": "../x"}, "invalid slug"),
         ("get_page", {"slug": "missing"}, "not found"),
         ("delete_page", {"slug": "../x"}, "invalid slug"),
@@ -287,6 +339,7 @@ def test_read_key_only_gets_the_trace_tools(server: str) -> None:
 
     attempts = [
         ("publish_page", {"html": "x", "slug": "page", "overwrite": True}),
+        ("publish_split", {"receipt": RECEIPT, "slug": "page", "overwrite": True}),
         ("list_pages", {}),
         ("get_page", {"slug": "page"}),
         ("delete_page", {"slug": "page"}),
@@ -338,5 +391,11 @@ with TestClient(app) as client:
     )
     assert result.returncode == 0, result.stderr
     tools, denied = (json.loads(line) for line in result.stdout.splitlines())
-    assert tools == ["delete_page", "get_page", "list_pages", "publish_page"]
+    assert tools == [
+        "delete_page",
+        "get_page",
+        "list_pages",
+        "publish_page",
+        "publish_split",
+    ]
     assert denied is True

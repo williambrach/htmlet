@@ -49,7 +49,8 @@ services:
     # already runs non-root (uid 10001); these add no-extra-privileges, drop all
     # Linux caps (none are needed to bind :8080 as non-root), and cap memory/PIDs
     # so a header/body flood can't OOM the host.
-    mem_limit: 256m
+    # Idle is about 130 MB; several multi-megabyte MCP publishes at once need the rest.
+    mem_limit: 512m
     pids_limit: 256
     security_opt:
       - no-new-privileges:true

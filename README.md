@@ -67,8 +67,8 @@ returns the shareable link. Named slugs are idempotent, so the agent can keep
 updating a page without changing its URL.
 
 **MCP** — every instance is also an [MCP](https://modelcontextprotocol.io) server
-at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages, and
-to read [agent traces](#agent-traces).
+at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages, to
+split a receipt, and to read [agent traces](#agent-traces).
 It takes the same API keys, sent as a bearer token:
 
 ```bash
@@ -79,8 +79,35 @@ claude mcp add --transport http htmlet https://your-domain/mcp --header "Authori
 codex mcp add htmlet --url https://your-domain/mcp --bearer-token-env-var HTMLET_KEY
 ```
 
-On a public domain, set `BASE_URL`: `/mcp` refuses hosts it doesn't know. MCP
-requests are capped at 4 MiB, so use the API or CLI for larger pages.
+In Claude (web, desktop, mobile), add a
+[custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL
+`https://your-domain/mcp` and sign-in method **API key**. Enter your key and send it as
+**Authorization: Bearer**; `/mcp` doesn't accept `x-api-key`. If the dialog has no
+**API key** option, choose **No sign-in** and add a request header `authorization` with
+the value `Bearer your-api-key`.
+Claude connects from Anthropic's servers, so your instance has to be reachable over
+public HTTPS. ChatGPT can't send an API key, so it doesn't work with `/mcp`.
+
+On a public domain, set `BASE_URL`: `/mcp` refuses hosts it doesn't know. With the
+Traefik setup, connect to `https://ADMIN_HOST/mcp`.
+
+MCP suits small pages. Requests are capped at 4 MiB *after* JSON encoding, where every
+quote and line break counts double, and reading a page back stops at 150,000 bytes.
+Use the API or CLI for anything larger.
+
+**Split a receipt** — the `publish_split` tool turns a receipt into a page where you tap
+who had what and everyone sees how much they pay. Send your assistant a photo of the
+receipt and some names; the server checks that the lines add up to the total. The split
+is saved in the link, so sharing the link shares the split. Give it an IBAN too, and the
+page shows where to send the money.
+
+For coding agents there is a short guide,
+[skills/htmlet-split/](skills/htmlet-split/SKILL.md):
+
+```bash
+# Claude Code (for Codex use ~/.agents/skills/htmlet-split)
+mkdir -p ~/.claude/skills/htmlet-split && curl -fsSL https://raw.githubusercontent.com/williambrach/htmlet/main/skills/htmlet-split/SKILL.md -o ~/.claude/skills/htmlet-split/SKILL.md
+```
 
 ## Agent traces
 

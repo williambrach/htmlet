@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.types import Message
 
-from . import storage, traces
+from . import split, storage, traces
 from .config import settings
 from .models import (
     DeleteResult,
@@ -575,6 +575,11 @@ mcp = app.mcp(
 
 SlugArg = Annotated[str, Field(description="The page's URL name, e.g. 'q3-report'.")]
 
+# get_page puts the whole page into the model's context, so it stops far below the
+# upload limit: claude.ai takes about 150,000 characters from a tool, and UTF-8 never
+# has more characters than bytes. Larger pages are public: the error gives the URL.
+_MCP_MAX_READ = 150_000
+
 
 @contextmanager
 def _tool_errors() -> Iterator[None]:
@@ -583,8 +588,34 @@ def _tool_errors() -> Iterator[None]:
         yield
     except HTTPException as exc:
         raise ToolError(exc.detail) from exc
-    except storage.StorageFull as exc:
+    except (storage.StorageFull, split.ReceiptError) as exc:
         raise ToolError(str(exc)) from exc
+
+
+def _publish(data: bytes, slug: str | None, overwrite: bool) -> FileRef:
+    """Save a page for a tool call; call it inside ``_tool_errors``."""
+    if not data:
+        raise ToolError("empty upload")
+    if len(data) > settings.max_upload_bytes:
+        raise ToolError(f"payload too large (limit {settings.max_upload_bytes} bytes)")
+    if not slug:
+        slug = storage.save_auto(data)
+    elif overwrite:
+        storage.save_overwrite(validate_slug(slug), data)
+    elif not storage.save_new(validate_slug(slug), data):
+        raise ToolError(
+            f"slug '{slug}' already exists; set overwrite to replace that page"
+        )
+    return FileRef(slug=slug, url=_url(get_http_request(), slug), size=len(data))
+
+
+OverwriteArg = Annotated[
+    bool,
+    Field(
+        description="Replace the page if the slug is taken. Use this to update a "
+        "page without changing its URL."
+    ),
+]
 
 
 @mcp.tool(annotations={"destructiveHint": True, "openWorldHint": True})
@@ -603,32 +634,48 @@ def publish_page(
             "Omit it to get an automatic one."
         ),
     ] = None,
-    overwrite: Annotated[
-        bool,
-        Field(
-            description="Replace the page if the slug is taken. Use this to update a "
-            "page without changing its URL."
-        ),
-    ] = False,
+    overwrite: OverwriteArg = False,
 ) -> FileRef:
     """Publish an HTML page and return its public URL."""
-    data = html.encode("utf-8")
     with _tool_errors():
-        if not data:
-            raise ToolError("empty upload")
-        if len(data) > settings.max_upload_bytes:
-            raise ToolError(
-                f"payload too large (limit {settings.max_upload_bytes} bytes)"
-            )
-        if not slug:
-            slug = storage.save_auto(data)
-        elif overwrite:
-            storage.save_overwrite(validate_slug(slug), data)
-        elif not storage.save_new(validate_slug(slug), data):
-            raise ToolError(
-                f"slug '{slug}' already exists; set overwrite to replace that page"
-            )
-    return FileRef(slug=slug, url=_url(get_http_request(), slug), size=len(data))
+        return _publish(html.encode("utf-8"), slug, overwrite)
+
+
+@mcp.tool(annotations={"destructiveHint": True, "openWorldHint": True})
+def publish_split(
+    receipt: split.Receipt,
+    slug: Annotated[
+        str | None,
+        Field(
+            description="Omit it for a new page: it gets a URL nobody can guess. To "
+            "update a page, give its slug and set overwrite."
+        ),
+    ] = None,
+    overwrite: OverwriteArg = False,
+    finished_link: Annotated[
+        str | None,
+        Field(
+            description="The link the user copied from the page after assigning the "
+            "items. Makes that split the one the page opens with. Send it again with "
+            "every later update, or that split is lost from the page. Its tip replaces "
+            "the receipt's: to change the tip, the user edits it on the page and copies "
+            "the link again."
+        ),
+    ] = None,
+) -> FileRef:
+    """Publish a page for splitting a bill: people tap who had what and see how much
+    each of them pays. Use it when the user wants to split a receipt, bill or order.
+
+    Copy every line from the receipt, and ask for the names if you don't have them.
+    Leave out card, loyalty and phone numbers: anyone with the URL can open the page.
+
+    Then give the user the url and tell them to tap who had what and to share the
+    result with the page's "Copy link" button. The split is saved only in that link,
+    so one person should do the tapping.
+    """
+    with _tool_errors():
+        page = split.render(receipt, finished_link)
+        return _publish(page, slug or split.new_slug(receipt.title), overwrite)
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
@@ -640,13 +687,23 @@ def list_pages(
     return _file_list(_public_base(get_http_request()), limit, offset)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+# No output schema: with one, FastMCP sends the HTML twice, as text and as
+# structured content.
+@mcp.tool(annotations={"readOnlyHint": True}, output_schema=None)
 def get_page(slug: SlugArg) -> str:
-    """Return a published page's HTML source, e.g. to edit and republish it."""
+    """Return a published page's HTML source, e.g. to edit and republish it.
+
+    Pages over 150,000 bytes are refused; download those from their URL instead.
+    """
     with _tool_errors():
         data = storage.read(validate_slug(slug))
     if data is None:
         raise ToolError("not found")
+    if len(data) > _MCP_MAX_READ:
+        raise ToolError(
+            f"page too large to return ({len(data)} bytes, limit {_MCP_MAX_READ}); "
+            f"download it from {_url(get_http_request(), slug)}"
+        )
     return data.decode("utf-8", "replace")
 
 
