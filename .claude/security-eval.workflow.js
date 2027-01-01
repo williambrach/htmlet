@@ -37,7 +37,7 @@ KEY FILES (read them yourself; do not assume):
                                 keys and keys under 16 chars), session secret derivation.
   ${ROOT}/app/templates/index.html - admin UI (inline JS): login, drop-zone upload, page list,
                                 replace/delete. DOM construction (textContent vs innerHTML, CSS.escape).
-  ${ROOT}/Dockerfile         - multi-stage python:3.13-alpine, non-root uid 10001, healthcheck,
+  ${ROOT}/Dockerfile         - multi-stage python:3.15-alpine, non-root uid 10001, healthcheck,
                                 uvicorn --proxy-headers.
                                 NOTE: installs UNPINNED deps via 'uv pip install ... >=' (NOT from uv.lock).
   ${ROOT}/docker-compose.yml - direct deployment, no proxy: 8080 host port mapping; API_KEYS passed as
@@ -269,7 +269,7 @@ non-root with cap_drop ALL, no-new-privileges and mem/pids limits; only docs/tra
 read-only rootfs and a tmpfs /tmp. Assess what is still missing (CPU limits, the traefik
 service's own hardening). The Dockerfile installs UNPINNED deps ('uv pip install fastapi>=... ')
 instead of the pinned uv.lock — supply chain & reproducibility risk; base image
-python:3.13-alpine patch cadence. Secrets via env (API_KEYS visible in docker inspect / process
+python:3.15-alpine patch cadence. Secrets via env (API_KEYS visible in docker inspect / process
 env) vs docker secrets. The direct '8080:8080' host port mapping in docker-compose.yml
 (unencrypted; docs/traefik has none).
 Volume ownership/permissions for /data. Healthcheck quality. Any secrets baked into the image.`,

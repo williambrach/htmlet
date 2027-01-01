@@ -19,7 +19,7 @@
 #     | uv pip compile --generate-hashes - -o requirements-runtime.txt
 # then below: uv pip install --no-cache --require-hashes -r requirements-runtime.txt
 # ---------------------------------------------------------------------------- #
-FROM python:3.13-alpine AS build
+FROM python:3.15-alpine AS build
 
 # uv for fast installs. Optional hardening: pin by digest, e.g.
 #   COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:... /uv /bin/uv
@@ -33,7 +33,7 @@ RUN uv venv /opt/venv \
         "fastapi[mcp]>=0.170.9" uvicorn python-multipart
 
 # ---------------------------------------------------------------------------- #
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

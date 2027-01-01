@@ -6,7 +6,7 @@ an API key; viewing is public. [README.md](README.md) covers use and deployment.
 ## Commands
 
 ```bash
-uv sync --python 3.13    # on 3.15 a locked dependency (rignore) has no wheel and fails to build
+uv sync
 uv run pytest
 uv run ruff check .
 uv run ruff format .
@@ -35,6 +35,8 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
 
 ## Keep in sync
 
+- **Python version:** `.python-version` (local and CI) and both `FROM` lines in the
+  `Dockerfile`.
 - **Dependencies:** `pyproject.toml` and `uv.lock` are for development and tests. The image
   installs its own unpinned list from the `Dockerfile`.
 - **A new environment variable:** `app/config.py`, `.env.example`, and `environment:` in
@@ -43,4 +45,4 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
 - **API changes:** the web UI, `client/htmlet.py`, the MCP tools, and
   `skills/htmlet/SKILL.md`, which every instance serves to agents at `/skill.md`.
 - **The CLI** (`client/htmlet.py`) uses only the standard library and supports Python 3.8+.
-  The tests run it on 3.13 only.
+  The tests run it on 3.15 only.
