@@ -29,7 +29,7 @@ _N, _R, _P = 16384, 8, 1
 _PREFIX = f"scrypt${_N}${_R}${_P}$"
 # Only our own parameters, so a damaged or planted file can't demand huge memory.
 _HASH_RE = re.compile(re.escape(_PREFIX) + r"([A-Za-z0-9_-]{22})\$([A-Za-z0-9_-]{43})")
-# Each scrypt call needs 16 MiB and the container has 256 MB.
+# Each scrypt call needs 16 MiB and the container has 512 MB.
 _slots = threading.BoundedSemaphore(2)
 _SLOT_TIMEOUT = 2.0
 

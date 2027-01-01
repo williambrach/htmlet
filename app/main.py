@@ -698,6 +698,11 @@ mcp.add_middleware(_HideArguments())
 
 SlugArg = Annotated[str, Field(description="The page's URL name, e.g. 'q3-report'.")]
 
+# get_page puts the whole page into the model's context, so it stops far below the
+# upload limit: claude.ai takes about 150,000 characters from a tool, and UTF-8 never
+# has more characters than bytes. For larger pages, the error gives the URL.
+_MCP_MAX_READ = 150_000
+
 
 @contextmanager
 def _tool_errors() -> Iterator[None]:
@@ -782,16 +787,29 @@ def list_pages(
     return _file_list(_public_base(get_http_request()), limit, offset)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+# No output schema: with one, FastMCP sends the HTML twice, as text and as
+# structured content.
+@mcp.tool(annotations={"readOnlyHint": True}, output_schema=None)
 def get_page(slug: SlugArg) -> str:
-    """Return a published page's HTML source, e.g. to edit and republish it."""
+    """Return a published page's HTML source, e.g. to edit and republish it.
+
+    Pages over 150,000 bytes are refused; download those from their URL instead.
+    """
     with _tool_errors():
         page = storage.read_page(validate_slug(slug))
         if page is None:
             raise ToolError("not found")
+        locked = page.password_hash is not None
         # Where anyone may call the tools, reading here would skip the password.
-        if page.password_hash is not None:
+        if locked:
             require_keyed_instance()
+    size = len(page.html)
+    if size > _MCP_MAX_READ:
+        key_hint = " with the API key in an X-API-Key header" if locked else ""
+        raise ToolError(
+            f"page too large to return ({size} bytes, limit {_MCP_MAX_READ}); "
+            f"download it from {_url(get_http_request(), slug)}{key_hint}"
+        )
     return page.html.decode("utf-8", "replace")
 
 

@@ -11,26 +11,26 @@
 # `fastapi dev` workflow; only the image is trimmed. python-multipart IS required —
 # it backs request.form()/UploadFile.
 #
-# NOTE: this installs latest-compatible versions (no uv.lock / --require-hashes).
-# The fastapi floor mirrors pyproject.toml; bump both together (it also busts the
-# cached CI layer, which would otherwise keep an older FastAPI).
-# To restore a pinned, hash-verified supply chain, generate a runtime lockfile:
-#   printf 'fastapi[mcp]\nuvicorn\npython-multipart\n' \
-#     | uv pip compile --generate-hashes - -o requirements-runtime.txt
-# then below: uv pip install --no-cache --require-hashes -r requirements-runtime.txt
+# Versions and hashes come from uv.lock, so the image runs what CI tested. uv.lock
+# only constrains the list below; it doesn't pull in the rest of fastapi[standard].
+# To pick up new releases (security fixes too): `uv lock --upgrade`, test, commit.
 # ---------------------------------------------------------------------------- #
 FROM python:3.15-alpine AS build
 
 # uv for fast installs. Optional hardening: pin by digest, e.g.
-#   COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:... /uv /bin/uv
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /bin/uv
+#   COPY --from=ghcr.io/astral-sh/uv:0.13@sha256:... /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/uv
 
 # Don't let uv fetch a managed CPython — build the venv against the image's own
 # interpreter so it stays ABI-compatible with the runtime stage below.
 ENV UV_PYTHON_DOWNLOADS=0
-RUN uv venv /opt/venv \
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv export --locked --no-dev --no-emit-project -q -o constraints.txt \
+    && uv venv /opt/venv \
     && VIRTUAL_ENV=/opt/venv uv pip install --no-cache \
-        "fastapi[mcp]>=0.170.9" uvicorn python-multipart
+        --constraint constraints.txt \
+        "fastapi[mcp]" uvicorn python-multipart
 
 # ---------------------------------------------------------------------------- #
 FROM python:3.15-alpine
