@@ -71,7 +71,7 @@ curl -fsS -X PUT --data-binary @page.html \
 
 Slug rules: `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, and not one of the reserved
 words `api`, `mcp`, `health`, `healthz`, `robots.txt`, `favicon.ico`,
-`favicon.svg`, `static`. Prefer short kebab-case names describing the page
+`favicon.svg`, `static`, `f`. Prefer short kebab-case names describing the page
 (`q3-report`, `perf-dashboard`).
 
 After publishing, always give the user the returned `url` as the deliverable.
@@ -132,6 +132,9 @@ curl -fsS -X PUT -H "X-API-Key: $HTMLET_KEY" \
 `GET /api/folders` lists folders and their pages (key required). Removing a page
 from a folder keeps its public page URL. Deleting a folder keeps all its pages.
 Folder links are public, including the names of pages that have a password.
+
+With the MCP server connected, use `create_folder` and `add_to_folder` instead, and
+`list_folders` or `list_pages` with a `folder` to see what is there.
 
 ## Agent traces
 

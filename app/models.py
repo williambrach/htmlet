@@ -67,6 +67,22 @@ class FolderList(BaseModel):
     folders: list[FolderEntry]
 
 
+class FolderInfo(BaseModel):
+    """A folder without its pages, which could be too many for a model to read."""
+
+    slug: str
+    url: str
+    page_count: int
+
+
+class FolderInfoList(BaseModel):
+    total: int
+    count: int
+    offset: int
+    limit: int
+    folders: list[FolderInfo]
+
+
 class DeleteResult(BaseModel):
     deleted: str
 
