@@ -10,6 +10,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app import config
+from app.security import RESERVED_SLUGS
 
 from .conftest import AUTH
 
@@ -102,3 +103,9 @@ def test_browsers_check_for_a_newer_ui_script(client: TestClient) -> None:
     unchanged = client.get("/static/index.js", headers=cached)
     assert unchanged.status_code == 304
     assert unchanged.headers["cache-control"] == "no-cache"
+
+
+def test_bundled_skill_names_every_reserved_slug(client: TestClient) -> None:
+    skill = client.get("/skill.md").text
+    missing = {slug for slug in RESERVED_SLUGS if f"`{slug}`" not in skill}
+    assert missing == set()

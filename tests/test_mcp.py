@@ -153,6 +153,11 @@ def test_tools_are_listed(server: str) -> None:
         "list_pages": True,
         "get_page": True,
         "delete_page": None,
+        "list_folders": True,
+        "create_folder": None,
+        "add_to_folder": None,
+        "remove_from_folder": None,
+        "delete_folder": None,
         "list_traces": True,
         "get_trace": True,
     }
@@ -398,11 +403,16 @@ with TestClient(app) as client:
     assert result.returncode == 0, result.stderr
     tools, denied = (json.loads(line) for line in result.stdout.splitlines())
     assert tools == [
+        "add_to_folder",
+        "create_folder",
+        "delete_folder",
         "delete_page",
         "get_page",
+        "list_folders",
         "list_pages",
         "publish_page",
         "publish_split",
+        "remove_from_folder",
     ]
     assert denied is True
 

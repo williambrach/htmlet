@@ -31,16 +31,17 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.types import Message
 
-from . import folders, passwords, split, storage, traces
+from . import folder_routes, folders, passwords, split, storage, traces
 from .body import SMALL_BODY, read_body_capped
 from .config import settings
-from .folder_routes import api as folders_api
-from .folder_routes import public as public_folders
 from .models import (
     DeleteResult,
     FileEntry,
     FileList,
     FileRef,
+    FolderEntry,
+    FolderInfo,
+    FolderInfoList,
     OkResult,
     PagePassword,
     RepoName,
@@ -641,16 +642,17 @@ def _file_list(base: str, limit: int, offset: int) -> FileList:
         count=len(page),
         offset=offset,
         limit=limit,
-        files=[
-            FileEntry(
-                slug=f.slug,
-                url=f"{base}/{f.slug}",
-                size=f.size,
-                modified=f.modified,
-                protected=f.protected,
-            )
-            for f in page
-        ],
+        files=[_file_entry(base, f) for f in page],
+    )
+
+
+def _file_entry(base: str, file: storage.StoredFile) -> FileEntry:
+    return FileEntry(
+        slug=file.slug,
+        url=f"{base}/{file.slug}",
+        size=file.size,
+        modified=file.modified,
+        protected=file.protected,
     )
 
 
@@ -784,8 +786,8 @@ def delete_trace(trace_id: str) -> DeleteResult:
 app.include_router(public_api)
 app.include_router(files_api)
 app.include_router(traces_api)
-app.include_router(folders_api)
-app.include_router(public_folders)
+app.include_router(folder_routes.api)
+app.include_router(folder_routes.public)
 
 
 # --------------------------------------------------------------------------- #
@@ -811,7 +813,8 @@ mcp = app.mcp(
     instructions=(
         "Publish single, self-contained HTML pages at public URLs. Anyone with the "
         "URL can open a page unless it has a password, so never publish secrets or "
-        "private data. After publishing, give the user the returned url. Also read "
+        "private data. After publishing, give the user the returned url. To share "
+        "several pages with one link, put them in a folder. Also read "
         "the traces of the agent sessions behind a pull request (list_traces, then "
         "get_trace), to see why the code was written the way it was."
     ),
@@ -973,9 +976,27 @@ def publish_split(
 def list_pages(
     limit: Annotated[int, Field(ge=1, le=1000)] = 100,
     offset: Annotated[int, Field(ge=0)] = 0,
+    folder: Annotated[
+        str | None, Field(description="Only list the pages in this folder.")
+    ] = None,
 ) -> FileList:
-    """List published pages, sorted by slug. ``total`` counts all of them."""
-    return _file_list(_public_base(get_http_request()), limit, offset)
+    """List published pages, sorted by slug. ``total`` counts all of them, or all in
+    the folder.
+    """
+    base = _public_base(get_http_request())
+    if folder is None:
+        return _file_list(base, limit, offset)
+    with _tool_errors():
+        slugs = folder_routes.required_folder(validate_slug(folder)).pages
+    found = [file for slug in slugs if (file := storage.find_file(slug))]
+    page = found[offset : offset + limit]
+    return FileList(
+        total=len(found),
+        count=len(page),
+        offset=offset,
+        limit=limit,
+        files=[_file_entry(base, file) for file in page],
+    )
 
 
 # No output schema: with one, FastMCP sends the HTML twice, as text and as
@@ -1009,6 +1030,88 @@ def delete_page(slug: SlugArg) -> DeleteResult:
     """Permanently delete a page. Its public link stops working."""
     with _tool_errors():
         return delete_file(slug)
+
+
+FolderArg = Annotated[str, Field(description="The folder's name, e.g. 'project'.")]
+
+
+def _folder_info(entry: FolderEntry) -> FolderInfo:
+    return FolderInfo(slug=entry.slug, url=entry.url, page_count=len(entry.pages))
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+def list_folders(
+    limit: Annotated[int, Field(ge=1, le=1000)] = 100,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> FolderInfoList:
+    """List folders, sorted by name. For the pages in one, use list_pages."""
+    request = get_http_request()
+    every = folders.list_all()
+    part = every[offset : offset + limit]
+    return FolderInfoList(
+        total=len(every),
+        count=len(part),
+        offset=offset,
+        limit=limit,
+        folders=[
+            _folder_info(folder_routes.folder_entry(request, folder)) for folder in part
+        ],
+    )
+
+
+@mcp.tool(annotations={"destructiveHint": False, "openWorldHint": True})
+def create_folder(
+    folder: Annotated[
+        str,
+        Field(description="Letters, digits, '-' and '_', e.g. 'project'."),
+    ],
+) -> FolderInfo:
+    """Create an empty folder. Its url is one link for several pages: visitors can
+    search the folder and open the pages in it. Add pages with add_to_folder.
+
+    Anyone with the url can open the folder and see the names of its pages.
+    """
+    with _tool_errors():
+        return _folder_info(folder_routes.new_folder(folder, get_http_request()))
+
+
+# Destructive because the page leaves the folder it was in.
+@mcp.tool(
+    annotations={
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    }
+)
+def add_to_folder(folder: FolderArg, slug: SlugArg) -> FolderInfo:
+    """Put a published page in a folder. The page keeps its own URL. A page is in at
+    most one folder, so this takes it out of the one it was in.
+
+    The page's name becomes public in the folder. Ask the user first if the page has a
+    password or comes from publish_split (its name usually starts with "split-"): a
+    split page is only private as long as nobody can guess its URL. A page with a
+    password still asks for it.
+    """
+    with _tool_errors():
+        return _folder_info(
+            folder_routes.add_folder_page(folder, slug, get_http_request())
+        )
+
+
+@mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
+def remove_from_folder(folder: FolderArg, slug: SlugArg) -> FolderInfo:
+    """Take a page out of a folder. The page itself stays published at its URL."""
+    with _tool_errors():
+        return _folder_info(
+            folder_routes.remove_folder_page(folder, slug, get_http_request())
+        )
+
+
+@mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
+def delete_folder(folder: FolderArg) -> DeleteResult:
+    """Delete a folder. Its link stops working, but its pages stay published."""
+    with _tool_errors():
+        return folder_routes.delete_folder(folder)
 
 
 @mcp.tool(annotations={"readOnlyHint": True}, tags={TRACE_READ_TAG})

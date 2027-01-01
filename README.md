@@ -59,13 +59,14 @@ Each page belongs to at most one folder. Adding it to another folder moves it.
 `DELETE /api/folders/<folder>/pages/<page>` removes membership;
 `DELETE /api/folders/<folder>` removes only the folder. Existing flat page URLs
 and upload commands keep working. A folder link is public and lists the names of all
-its pages; one with a password still asks for it when opened. Folder metadata persists in `folders.sqlite3`
-inside the configured data directory.
+its pages; one with a password still asks for it when opened. Folder metadata persists
+in `folders.sqlite3` inside the configured data directory.
 
 The CLI offers the same workflow: `htmlet folder create project`,
 `htmlet folder add project landing`, and `htmlet folder list`. Use
 `htmlet folder remove project landing` or `htmlet folder delete project` to
-ungroup pages.
+ungroup pages. The MCP tools are `create_folder`, `add_to_folder`, `list_folders`,
+`remove_from_folder` and `delete_folder`; `list_pages` can list one folder.
 
 **Agents (Claude Code / Codex)** — [skills/htmlet/](skills/htmlet/SKILL.md) is an
 [Agent Skill](https://agentskills.io) that teaches an agent to publish its HTML
@@ -91,7 +92,7 @@ updating a page without changing its URL.
 
 **MCP** — every instance is also an [MCP](https://modelcontextprotocol.io) server
 at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages, to
-split a receipt, and to read [agent traces](#agent-traces).
+group them into folders, to split a receipt, and to read [agent traces](#agent-traces).
 It takes the same API keys, sent as a bearer token:
 
 ```bash

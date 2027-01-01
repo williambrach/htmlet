@@ -23,7 +23,7 @@ public = APIRouter()
 _TEMPLATE = Path(__file__).parent / "templates" / "folder.html"
 
 
-def _entry(request: Request, folder: folders.Folder) -> FolderEntry:
+def folder_entry(request: Request, folder: folders.Folder) -> FolderEntry:
     base = settings.base_url or str(request.base_url).rstrip("/")
     pages = []
     for slug in folder.pages:
@@ -40,7 +40,7 @@ def _entry(request: Request, folder: folders.Folder) -> FolderEntry:
     return FolderEntry(slug=folder.slug, url=f"{base}/f/{folder.slug}", pages=pages)
 
 
-def _required_folder(slug: str) -> folders.Folder:
+def required_folder(slug: str) -> folders.Folder:
     folder = folders.get(slug)
     if folder is None:
         raise HTTPException(404, "folder not found")
@@ -67,16 +67,20 @@ async def create_folder(request: Request) -> FolderEntry:
         slug = FolderCreate.model_validate_json(raw).slug
     except ValidationError:
         raise HTTPException(400, 'body must be JSON: {"slug": "..."}') from None
+    return await run_in_threadpool(new_folder, slug, request)
+
+
+def new_folder(slug: str, request: Request) -> FolderEntry:
     validate_slug(slug)
-    if not await run_in_threadpool(folders.create, slug):
+    if not folders.create(slug):
         raise HTTPException(409, f"folder '{slug}' already exists")
-    return _entry(request, folders.Folder(slug, []))
+    return folder_entry(request, folders.Folder(slug, []))
 
 
 @api.get("")
 def list_folders(request: Request) -> FolderList:
     return FolderList(
-        folders=[_entry(request, folder) for folder in folders.list_all()]
+        folders=[folder_entry(request, folder) for folder in folders.list_all()]
     )
 
 
@@ -101,7 +105,7 @@ def add_folder_page(slug: str, page_slug: str, request: Request) -> FolderEntry:
     if not storage.exists(page_slug):
         folders.remove_page(page_slug)
         raise HTTPException(404, "page not found")
-    return _entry(request, _required_folder(slug))
+    return folder_entry(request, required_folder(slug))
 
 
 @api.delete("/{slug}/pages/{page_slug}")
@@ -110,14 +114,14 @@ def remove_folder_page(slug: str, page_slug: str, request: Request) -> FolderEnt
     validate_slug(page_slug)
     if not folders.remove(slug, page_slug):
         raise HTTPException(404, "page not in folder")
-    return _entry(request, _required_folder(slug))
+    return folder_entry(request, required_folder(slug))
 
 
 @public.get("/f/{slug}", response_class=HTMLResponse, include_in_schema=False)
 def serve_folder(slug: str) -> HTMLResponse:
     if not is_valid_slug(slug):
         raise HTTPException(404, "folder not found")
-    folder = _required_folder(slug)
+    folder = required_folder(slug)
     pages = [page for page in folder.pages if storage.exists(page)]
     items = "".join(
         f'<li><a href="/{escape(page, quote=True)}">'
