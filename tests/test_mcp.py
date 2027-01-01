@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ from app.main import _MCP_MAX_READ, _mcp_auth, get_page
 from app.security import ApiKeyVerifier
 
 from .conftest import API_KEY, AUTH, BASE_URL, LIMIT
+from .test_split import RECEIPT, data_of
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 ACCEPT = {"Accept": "application/json, text/event-stream"}
@@ -138,6 +140,7 @@ def test_tools_are_listed(server: str) -> None:
 
     assert asyncio.run(_list()) == {
         "publish_page": None,
+        "publish_split": None,
         "list_pages": True,
         "get_page": True,
         "delete_page": None,
@@ -189,6 +192,26 @@ def test_get_page_refuses_pages_too_big_for_a_model(
         call(server, "get_page", slug="big")
 
 
+def test_publish_split_and_save_the_finished_one(
+    server: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_bytes", 100_000)
+    page = call(server, "publish_split", receipt=RECEIPT)
+    slug = page["slug"]
+    assert re.fullmatch(r"split-bistro-lipa-[0-9a-f]{10}", slug)
+    assert page["url"] == f"{BASE_URL}/{slug}"
+    data = data_of(httpx2.get(f"{server}/{slug}").content)
+    assert data["people"] == ["Ana", "Ben", "Cleo"] and "state" not in data
+
+    state = f"r={data['rev']}&a=4-0.1-1.1.1-0.0.1&t=500&m=eq"
+    link = f"{page['url']}#{state}"
+    update = {"receipt": RECEIPT, "slug": slug, "finished_link": link}
+    with pytest.raises(ToolError, match="set overwrite"):
+        call(server, "publish_split", **update)
+    assert call(server, "publish_split", **update, overwrite=True)["slug"] == slug
+    assert data_of(httpx2.get(f"{server}/{slug}").content)["state"] == state
+
+
 @pytest.mark.parametrize(
     ("tool", "arguments", "message"),
     [
@@ -198,6 +221,10 @@ def test_get_page_refuses_pages_too_big_for_a_model(
         ("publish_page", {"html": "x", "slug": "../x"}, "invalid slug"),
         ("publish_page", {"html": "x", "slug": "api", "overwrite": True}, "invalid"),
         ("publish_page", {"html": "x", "slug": "page\n"}, "invalid slug"),
+        ("publish_split", {"receipt": RECEIPT | {"total": 1}}, "add up to 77.99"),
+        ("publish_split", {"receipt": RECEIPT | {"people": ["Ana"]}}, "people"),
+        ("publish_split", {"receipt": RECEIPT, "finished_link": "x"}, "finished_link"),
+        ("publish_split", {"receipt": RECEIPT}, "payload too large"),
         ("get_page", {"slug": "../x"}, "invalid slug"),
         ("get_page", {"slug": "missing"}, "not found"),
         ("delete_page", {"slug": "../x"}, "invalid slug"),
@@ -237,6 +264,25 @@ def test_overwrite_keeps_the_password(server: str) -> None:
     assert reply["protected"] is True
     assert httpx2.get(f"{server}/report").status_code == 401
     assert read_page(server, "report") == "<p>2"
+
+
+def test_split_update_keeps_the_password(
+    server: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_bytes", 100_000)
+    page = call(server, "publish_split", receipt=RECEIPT)
+    assert page["protected"] is False
+    url = f"{server}/{page['slug']}"
+    httpx2.put(
+        f"{server}/api/files/{page['slug']}/password",
+        json={"password": PASSWORD},
+        headers=AUTH,
+    ).raise_for_status()
+
+    update = {"receipt": RECEIPT, "slug": page["slug"], "overwrite": True}
+
+    assert call(server, "publish_split", **update)["protected"] is True
+    assert httpx2.get(url).status_code == 401
 
 
 def test_list_shows_protected_pages(server: str) -> None:

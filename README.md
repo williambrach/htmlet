@@ -67,7 +67,8 @@ returns the shareable link. Named slugs are idempotent, so the agent can keep
 updating a page without changing its URL.
 
 **MCP** — every instance is also an [MCP](https://modelcontextprotocol.io) server
-at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages.
+at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages,
+and to split a receipt.
 It takes the same API keys, sent as a bearer token:
 
 ```bash
@@ -93,6 +94,20 @@ Traefik setup, connect to `https://ADMIN_HOST/mcp`.
 MCP suits small pages. Requests are capped at 4 MiB *after* JSON encoding, where every
 quote and line break counts double, and reading a page back stops at 150,000 bytes.
 Use the API or CLI for anything larger.
+
+**Split a receipt** — the `publish_split` tool turns a receipt into a page where you tap
+who had what and everyone sees how much they pay. Send your assistant a photo of the
+receipt and some names; the server checks that the lines add up to the total. The split
+is saved in the link, so sharing the link shares the split. Give it an IBAN too, and the
+page shows where to send the money.
+
+For coding agents there is a short guide,
+[skills/htmlet-split/](skills/htmlet-split/SKILL.md):
+
+```bash
+# Claude Code (for Codex use ~/.agents/skills/htmlet-split)
+mkdir -p ~/.claude/skills/htmlet-split && curl -fsSL https://raw.githubusercontent.com/williambrach/htmlet/main/skills/htmlet-split/SKILL.md -o ~/.claude/skills/htmlet-split/SKILL.md
+```
 
 ## Password-protect a page
 
