@@ -99,7 +99,8 @@ services:
       - htmlet-data:/data
     networks: [internal]
     # Resource + capability hardening (bounds OOM blast radius; minimal privileges).
-    mem_limit: 256m
+    # Idle is about 130 MB; several multi-megabyte MCP publishes at once need the rest.
+    mem_limit: 512m
     pids_limit: 256
     read_only: true
     tmpfs:

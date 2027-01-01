@@ -17,7 +17,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
 from app.config import Settings
-from app.main import _mcp_auth
+from app.main import _MCP_MAX_READ, _mcp_auth
 from app.security import ApiKeyVerifier
 
 from .conftest import API_KEY, AUTH, BASE_URL, LIMIT
@@ -39,6 +39,19 @@ def call(server: str, tool: str, **arguments: object) -> Any:  # noqa: ANN401
             return result.structured_content
 
     return asyncio.run(_call())
+
+
+def read_page(server: str, slug: str) -> str:
+    """Call get_page, which returns bare text instead of a structured result."""
+
+    async def _read() -> str:
+        async with connect(server) as client:
+            result = await client.call_tool("get_page", {"slug": slug})
+        assert result.structured_content is None  # the HTML is sent only once
+        [block] = result.content
+        return block.text
+
+    return asyncio.run(_read())
 
 
 # --- access --------------------------------------------------------------- #
@@ -141,7 +154,7 @@ def test_publish_read_update_delete(server: str) -> None:
     named = call(server, "publish_page", html="<p>1", slug="report")
     assert named["url"] == f"{BASE_URL}/report"
     call(server, "publish_page", html="<p>2", slug="report", overwrite=True)
-    assert call(server, "get_page", slug="report") == {"result": "<p>2"}
+    assert read_page(server, "report") == "<p>2"
 
     listing = call(server, "list_pages")
     assert [page["slug"] for page in listing["files"]] == ["html-1", "report"]
@@ -155,7 +168,19 @@ def test_publish_does_not_overwrite_by_default(server: str) -> None:
 
     with pytest.raises(ToolError, match="already exists; set overwrite"):
         call(server, "publish_page", html="other", slug="report")
-    assert call(server, "get_page", slug="report") == {"result": "original"}
+    assert read_page(server, "report") == "original"
+
+
+def test_get_page_refuses_pages_too_big_for_a_model(
+    server: str, settings: Settings
+) -> None:
+    (settings.data_dir / "fits.html").write_bytes(b"x" * _MCP_MAX_READ)
+    (settings.data_dir / "big.html").write_bytes(b"x" * (_MCP_MAX_READ + 1))
+
+    assert _MCP_MAX_READ <= 150_000  # the most claude.ai takes from a tool
+    assert len(read_page(server, "fits")) == _MCP_MAX_READ
+    with pytest.raises(ToolError, match=f"too large.*{BASE_URL}/big"):
+        call(server, "get_page", slug="big")
 
 
 @pytest.mark.parametrize(
