@@ -31,6 +31,7 @@ packages = ["app", "client"]
 [tool.hatch.build.targets.wheel.force-include]
 "app/templates/index.html" = "app/templates/index.html"
 "app/templates/split.html" = "app/templates/split.html"
+"app/templates/unlock.html" = "app/templates/unlock.html"
 "app/static/favicon.svg" = "app/static/favicon.svg"
 
 

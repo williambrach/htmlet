@@ -27,7 +27,7 @@ services:
       BASE_URL: "${BASE_URL:-}"
       # Trust X-Forwarded-* only from your proxy. 127.0.0.1 is safe for the direct
       # exposure below. Behind a reverse proxy, set this to the proxy's network
-      # (e.g. FORWARDED_ALLOW_IPS=10.0.0.0/8 in .env) so HTTPS/scheme is detected.
+      # (e.g. FORWARDED_ALLOW_IPS=10.0.0.0/8 in .env) so HTTPS and client IPs are detected.
       FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
       CONTENT_SECURITY_POLICY: "${CONTENT_SECURITY_POLICY:-sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads}"
       # Optional. Empty means the app's defaults (see .env.example).

@@ -16,7 +16,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app import config, storage
+from app import config, passwords, storage
 from app.config import Settings
 from app.main import app
 
@@ -44,6 +44,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     for name, value in values.items():
         monkeypatch.setattr(config.settings, name, value)
     monkeypatch.setattr(storage, "_auto_high", None)  # forget other tests' slugs
+    monkeypatch.setattr(passwords, "attempts", passwords.AttemptLimiter())
     return config.settings
 
 

@@ -18,7 +18,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
 from app.config import Settings
-from app.main import _MCP_MAX_READ, _mcp_auth
+from app.main import _MCP_MAX_READ, _mcp_auth, get_page
 from app.security import ApiKeyVerifier
 
 from .conftest import API_KEY, AUTH, BASE_URL, LIMIT
@@ -26,6 +26,7 @@ from .test_split import RECEIPT, data_of
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 ACCEPT = {"Accept": "application/json, text/event-stream"}
+PASSWORD = "correct horse"
 
 
 def connect(server: str) -> Client:
@@ -151,7 +152,12 @@ def test_publish_read_update_delete(server: str) -> None:
     size = len(html.encode())
 
     auto = call(server, "publish_page", html=html)
-    assert auto == {"slug": "html-1", "url": f"{BASE_URL}/html-1", "size": size}
+    assert auto == {
+        "slug": "html-1",
+        "url": f"{BASE_URL}/html-1",
+        "size": size,
+        "protected": False,
+    }
     assert httpx2.get(f"{server}/html-1").content == html.encode()
 
     named = call(server, "publish_page", html="<p>1", slug="report")
@@ -240,3 +246,112 @@ def test_file_limit_applies(
     call(server, "publish_page", html="x")
     with pytest.raises(ToolError, match="file limit reached"):
         call(server, "publish_page", html="x")
+
+
+# --- passwords ------------------------------------------------------------ #
+def test_publish_with_password(server: str) -> None:
+    for slug in (None, "report"):
+        reply = call(server, "publish_page", html="<p>1", slug=slug, password=PASSWORD)
+        assert reply["protected"] is True
+        assert httpx2.get(f"{server}/{reply['slug']}").status_code == 401
+
+
+def test_overwrite_keeps_the_password(server: str) -> None:
+    call(server, "publish_page", html="<p>1", slug="report", password=PASSWORD)
+
+    reply = call(server, "publish_page", html="<p>2", slug="report", overwrite=True)
+
+    assert reply["protected"] is True
+    assert httpx2.get(f"{server}/report").status_code == 401
+    assert read_page(server, "report") == "<p>2"
+
+
+def test_split_update_keeps_the_password(
+    server: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_bytes", 100_000)
+    page = call(server, "publish_split", receipt=RECEIPT)
+    assert page["protected"] is False
+    url = f"{server}/{page['slug']}"
+    httpx2.put(
+        f"{server}/api/files/{page['slug']}/password",
+        json={"password": PASSWORD},
+        headers=AUTH,
+    ).raise_for_status()
+
+    update = {"receipt": RECEIPT, "slug": page["slug"], "overwrite": True}
+
+    assert call(server, "publish_split", **update)["protected"] is True
+    assert httpx2.get(url).status_code == 401
+
+
+def test_list_shows_protected_pages(server: str) -> None:
+    call(server, "publish_page", html="x", slug="locked", password=PASSWORD)
+    call(server, "publish_page", html="x", slug="open")
+
+    files = call(server, "list_pages")["files"]
+
+    assert {page["slug"]: page["protected"] for page in files} == {
+        "locked": True,
+        "open": False,
+    }
+
+
+def test_get_page_reads_a_locked_page_with_a_key(server: str) -> None:
+    call(server, "publish_page", html="<p>1", slug="report", password=PASSWORD)
+
+    assert read_page(server, "report") == "<p>1"
+
+
+def test_get_page_says_a_big_locked_page_needs_the_key(
+    server: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html = "x" * (_MCP_MAX_READ + 1)
+    monkeypatch.setattr(settings, "max_upload_bytes", len(html))
+    call(server, "publish_page", html=html, slug="big", password=PASSWORD)
+
+    with pytest.raises(ToolError, match=f"{BASE_URL}/big with the API key"):
+        read_page(server, "big")
+
+    url = f"{server}/big"
+    assert httpx2.get(url).status_code == 401
+    assert httpx2.get(url, headers=AUTH).text == html
+
+
+@pytest.mark.parametrize("password", ["short", ""])
+def test_bad_password_explains_itself(
+    server: str, settings: Settings, password: str
+) -> None:
+    with pytest.raises(ToolError, match="password must be 8 to 256 characters"):
+        call(server, "publish_page", html="x", slug="report", password=password)
+    assert list(settings.data_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"password": PASSWORD},
+        {"html": "x", "password": [PASSWORD]},
+        {"html": "x", "Password": PASSWORD},
+    ],
+)
+def test_argument_errors_do_not_echo_the_password(
+    server: str, settings: Settings, arguments: dict
+) -> None:
+    with pytest.raises(ToolError, match="invalid arguments") as error:
+        call(server, "publish_page", **arguments)
+    assert PASSWORD not in str(error.value)
+    assert list(settings.data_dir.iterdir()) == []
+
+
+def test_open_instance_get_page_refuses_locked(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (settings.data_dir / "locked.locked").write_bytes(b"scrypt$x\n<p>secret")
+    (settings.data_dir / "open.html").write_bytes(b"<p>hi")
+    monkeypatch.setattr(settings, "allow_anonymous", True)
+    monkeypatch.setattr(settings, "api_keys", set())
+
+    with pytest.raises(ToolError, match="page passwords need API_KEYS"):
+        get_page("locked")
+    assert get_page("open") == "<p>hi"

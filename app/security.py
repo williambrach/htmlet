@@ -71,7 +71,7 @@ def validate_api_key(key: str) -> bool:
     )
 
 
-def _header_key_ok(request: Request) -> bool:
+def header_key_ok(request: Request) -> bool:
     presented = _presented_key(
         request.headers.get("x-api-key"), request.headers.get("authorization")
     )
@@ -172,7 +172,7 @@ def require_auth(
     """
     if settings.allow_anonymous and not settings.api_keys:
         return
-    if _header_key_ok(request) or _session_ok(request):
+    if header_key_ok(request) or _session_ok(request):
         return
     raise HTTPException(
         status_code=401,

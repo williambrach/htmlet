@@ -3,7 +3,7 @@
 Host a single HTML file at a clean public URL. Upload `page.html`, get back
 `https://your-domain/html-1` — it renders in the browser as real HTML.
 
-Uploading needs an API key. Viewing is public.
+Uploading needs an API key. Viewing is public, unless a page has a password.
 
 ![htmlet web UI — drag an HTML file in and get a live URL back](docs/screenshot.png)
 
@@ -25,7 +25,7 @@ pages persist in the `htmlet-data` Docker volume (created automatically).
 ## Use
 
 **Web UI** — open the site, sign in with your key, drop an `.html` file, get the
-live URL. The page list lets you replace or delete pages.
+live URL. The page list lets you replace or delete pages and set passwords.
 
 **curl**
 
@@ -108,6 +108,46 @@ For coding agents there is a short guide,
 # Claude Code (for Codex use ~/.agents/skills/htmlet-split)
 mkdir -p ~/.claude/skills/htmlet-split && curl -fsSL https://raw.githubusercontent.com/williambrach/htmlet/main/skills/htmlet-split/SKILL.md -o ~/.claude/skills/htmlet-split/SKILL.md
 ```
+
+## Password-protect a page
+
+A page with a password shows an unlock form first. Passwords are 8 to 256
+characters. Replacing the page keeps its password.
+
+**Web UI** — fill in the password field when you publish, or use **Password** in
+the page list to set, change or remove it.
+
+**curl and CLI** (`client/htmlet.py` reads `HTMLET_SERVER` and `HTMLET_KEY`)
+
+```bash
+read -rs PAGE_PASSWORD   # type the password, then Enter
+
+# Publish with a password
+curl -X PUT -F file=@page.html --form-string "password=$PAGE_PASSWORD" \
+  -H "X-API-Key: $KEY" $SRV/api/files/landing
+
+# Remove it: the page becomes public
+curl -X DELETE -H "X-API-Key: $KEY" $SRV/api/files/landing/password
+
+# CLI: asks for the password, or reads it with --password-file PATH
+python3 client/htmlet.py upload page.html --slug landing --ask-password
+python3 client/htmlet.py password landing --ask-password   # set or change
+python3 client/htmlet.py password landing --remove
+```
+
+**MCP** — `publish_page` takes an optional `password`. It stays in the
+conversation history, so don't reuse a personal one. No tool removes a password.
+
+Limits:
+
+- Use HTTPS, or the password travels in plain text.
+- Pages are not encrypted on disk.
+- A locked page won't unlock inside another site's iframe.
+- Deleting a page and creating it again drops its password.
+- Adding a password to a public page can take a minute to reach everyone, because
+  browsers and proxies may cache public pages for that long.
+- Each client IP gets 10 wrong passwords a minute. Behind a proxy, set
+  `FORWARDED_ALLOW_IPS` correctly, or all visitors share that limit.
 
 ## Config
 

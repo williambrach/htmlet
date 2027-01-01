@@ -64,5 +64,6 @@ def test_openapi_lists_only_the_json_api(client: TestClient) -> None:
         "/api/upload",
         "/api/files",
         "/api/files/{slug}",
+        "/api/files/{slug}/password",
     }
     assert schema["paths"]["/api/files"]["get"]["security"] == [{"APIKeyHeader": []}]
