@@ -124,12 +124,19 @@ def _ensure_capacity() -> None:
         raise StorageFull(f"file limit reached ({settings.max_files})")
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
-    fd, tmp = tempfile.mkstemp(dir=str(settings.data_dir), suffix=".tmp")
+def write_atomic(path: Path, data: bytes) -> os.stat_result:
+    """Write to a temp file next to ``path``, then rename it into place.
+
+    Returns the file's stat, which a concurrent delete can no longer take away.
+    """
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+            handle.flush()
+            stat = os.fstat(handle.fileno())
         os.replace(tmp, path)
+        return stat
     except BaseException:
         _silent_unlink(Path(tmp))
         raise
@@ -139,10 +146,10 @@ def _write_page(slug: str, data: bytes, password_hash: str | None) -> None:
     """Put the page on disk in the given state and remove the other state's file."""
     public, locked = _path_for(slug), _path_for(slug, ".locked")
     if password_hash is None:
-        _write_atomic(public, data)
+        write_atomic(public, data)
         _silent_unlink(locked)
     else:
-        _write_atomic(locked, _locked_bytes(password_hash, data))
+        write_atomic(locked, _locked_bytes(password_hash, data))
         _silent_unlink(public)
 
 
@@ -167,7 +174,7 @@ def save_new(slug: str, data: bytes, password_hash: str | None = None) -> bool:
                 handle.write(data)
                 return True
         try:
-            _write_atomic(path, _locked_bytes(password_hash, data))
+            write_atomic(path, _locked_bytes(password_hash, data))
         except BaseException:
             _silent_unlink(path)
             raise

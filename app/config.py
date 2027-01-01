@@ -67,6 +67,9 @@ class Settings:
         # API_KEYS (preferred) or API_KEY (single) — comma-separated, any one grants write access.
         raw_api_keys = os.environ.get("API_KEYS", "") or os.environ.get("API_KEY", "")
         self.api_keys: set[str] = _parse_keys(raw_api_keys)
+        # READ_KEYS can only read agent traces: made for review agents, which should
+        # not hold a key that publishes and deletes pages.
+        self.read_keys: set[str] = _parse_keys(os.environ.get("READ_KEYS", ""))
         self.allow_anonymous: bool = _parse_bool(
             os.environ.get("ALLOW_ANONYMOUS_UPLOAD", "")
         )
@@ -90,14 +93,20 @@ class Settings:
 
     def _reject_weak_api_keys(self) -> None:
         """Fail closed on placeholder or too-short keys (e.g. the shipped default)."""
-        for key in self.api_keys:
+        for key in self.api_keys | self.read_keys:
             if key.lower() in _WEAK_API_KEYS or len(key) < MIN_API_KEY_LENGTH:
                 raise RuntimeError(
                     "Refusing to start: a weak or placeholder API key is configured "
                     f"(keys must be at least {MIN_API_KEY_LENGTH} chars and not a known "
                     "placeholder like 'change-me-please'). Generate a strong one with "
-                    "`openssl rand -hex 32` (or `htmlet genkey`) and set it in API_KEYS."
+                    "`openssl rand -hex 32` (or `htmlet genkey`) and set it in API_KEYS "
+                    "or READ_KEYS."
                 )
+        if self.api_keys & self.read_keys:
+            raise RuntimeError(
+                "Refusing to start: the same key is in API_KEYS and READ_KEYS, so the "
+                "read-only key would have full access. Use different keys."
+            )
 
     def _derive_session_secret(self) -> bytes:
         raw = os.environ.get("SESSION_SECRET", "").strip()

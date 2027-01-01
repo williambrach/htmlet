@@ -22,6 +22,8 @@ from app.main import app
 
 API_KEY = "test-key-" + "k" * 32
 AUTH = {"X-API-Key": API_KEY}
+READ_KEY = "test-read-key-" + "r" * 32
+READ_AUTH = {"X-API-Key": READ_KEY}
 BASE_URL = "https://pages.example"
 LIMIT = 10_000
 
@@ -31,6 +33,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     values = {
         "data_dir": tmp_path.resolve(),
         "api_keys": {API_KEY},
+        "read_keys": {READ_KEY},
         "allow_anonymous": False,
         "max_upload_bytes": LIMIT,
         "max_files": 100,

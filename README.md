@@ -67,8 +67,8 @@ returns the shareable link. Named slugs are idempotent, so the agent can keep
 updating a page without changing its URL.
 
 **MCP** — every instance is also an [MCP](https://modelcontextprotocol.io) server
-at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages,
-and to split a receipt.
+at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages, to
+split a receipt, and to read [agent traces](#agent-traces).
 It takes the same API keys, sent as a bearer token:
 
 ```bash
@@ -149,10 +149,43 @@ Limits:
 - Each client IP gets 10 wrong passwords a minute. Behind a proxy, set
   `FORWARDED_ALLOW_IPS` correctly, or all visitors share that limit.
 
+## Agent traces
+
+Link the coding-agent sessions behind a pull request to it, so a review agent can read
+why the code looks the way it does. Traces are private: unlike pages, reading one needs
+a key.
+
+```bash
+uv tool install git+https://github.com/williambrach/htmlet   # the htmlet CLI
+export HTMLET_SERVER=https://your-domain HTMLET_KEY=your-api-key
+
+# On your feature branch, after pushing it
+htmlet trace push --dry-run   # print exactly what would be uploaded
+htmlet trace push --pr 12     # upload it and list it in a comment on PR 12
+```
+
+This finds the Claude Code and Codex sessions that worked on the branch. Pushing again
+replaces their traces and updates the comment. `--pr` uses the
+[GitHub CLI](https://cli.github.com); without it, traces are only linked to the branch.
+Codex records only the branch a session started on, so name a session that switched
+branches with `--session`.
+
+**What gets uploaded** — the whole session: prompts, replies, tool calls and shortened
+tool results, but not the model's private reasoning or subagents' own sessions. Keys,
+passwords and tokens in known formats are masked on your machine first, and so are the
+secrets in your environment and `.env` files. That can't catch everything: check the dry
+run before you push a session that handled sensitive data.
+
+**Review agents** read traces with the MCP tools `list_traces` and `get_trace` (or
+`htmlet trace list --pr 12` and `htmlet trace show <id>`). Give them a key from
+`READ_KEYS`: it can read traces and nothing else, so a review agent that gets tricked
+can't change your pages.
+
 ## Config
 
 Everything is an environment variable — see [.env.example](.env.example).
 Only `API_KEYS` is required (comma-separated: add a key per user, remove one to revoke).
+`READ_KEYS` adds keys that can only read agent traces.
 A few rarely needed ones (such as `SLUG_PREFIX`) are only in
 [app/config.py](app/config.py); to set those, add them to `environment:` in the
 compose file.

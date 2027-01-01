@@ -1,6 +1,8 @@
 """Slug validation, API-key auth, and browser session cookies.
 
-Two ways to authenticate a request to the protected API:
+Agent traces (/api/traces and the trace tools) are stricter, see require_key and
+require_trace_reader. For everything else in the protected API there are two ways to
+authenticate a request:
   - `X-API-Key` / `Authorization: Bearer` header — for the CLI and agents.
     MCP clients use the Bearer form (see ApiKeyVerifier).
   - A signed `hs_session` cookie (set by /api/login) — for the browser UI, so
@@ -20,7 +22,7 @@ from typing import Annotated
 
 from fastapi import HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
-from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.auth import AccessToken, AuthContext, TokenVerifier
 
 from .config import settings
 
@@ -40,6 +42,12 @@ RESERVED_SLUGS = frozenset(
 SLUG_RULE = "must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and not be a reserved word"
 
 SESSION_COOKIE = "hs_session"
+
+# What an MCP token may do. A READ_KEYS key gets READ_SCOPE, which only opens tools
+# tagged TRACE_READ_TAG (see tool_allowed).
+FULL_SCOPE = "full"
+READ_SCOPE = "traces:read"
+TRACE_READ_TAG = "trace-read"
 
 
 # --- slugs ---------------------------------------------------------------- #
@@ -62,20 +70,35 @@ def _presented_key(x_api_key: str | None, authorization: str | None) -> str | No
     return None
 
 
-def validate_api_key(key: str) -> bool:
+def _key_in(key: str, keys: set[str]) -> bool:
     # Compare bytes: compare_digest raises on non-ASCII strings, which would turn a
     # bad key into a 500 instead of a 401.
     presented = key.encode("utf-8", "surrogatepass")
     return bool(key) and any(
-        hmac.compare_digest(presented, k.encode("utf-8")) for k in settings.api_keys
+        hmac.compare_digest(presented, k.encode("utf-8")) for k in keys
+    )
+
+
+def validate_api_key(key: str) -> bool:
+    """Whether ``key`` has full access. READ_KEYS never pass this."""
+    return _key_in(key, settings.api_keys)
+
+
+def validate_read_key(key: str) -> bool:
+    return _key_in(key, settings.read_keys)
+
+
+def _header_key(request: Request) -> str:
+    return (
+        _presented_key(
+            request.headers.get("x-api-key"), request.headers.get("authorization")
+        )
+        or ""
     )
 
 
 def header_key_ok(request: Request) -> bool:
-    presented = _presented_key(
-        request.headers.get("x-api-key"), request.headers.get("authorization")
-    )
-    return presented is not None and validate_api_key(presented)
+    return validate_api_key(_header_key(request))
 
 
 class ApiKeyVerifier(TokenVerifier):
@@ -86,9 +109,27 @@ class ApiKeyVerifier(TokenVerifier):
     """
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        if not validate_api_key(token.strip()):
-            return None
-        return AccessToken(token=token, client_id="api-key", scopes=[])
+        key = token.strip()
+        if validate_api_key(key):
+            return AccessToken(token=token, client_id="api-key", scopes=[FULL_SCOPE])
+        if validate_read_key(key):
+            return AccessToken(token=token, client_id="read-key", scopes=[READ_SCOPE])
+        return None
+
+
+def tool_allowed(ctx: AuthContext) -> bool:
+    """Decide which MCP tools a caller sees and can call.
+
+    A read key gets nothing unless the tool is tagged for it, so a new tool is closed
+    to read keys by default. Without a token (only possible on an open instance) the
+    trace tools are closed, like the trace API.
+    """
+    is_trace_read = TRACE_READ_TAG in ctx.component.tags
+    if ctx.token is None:
+        return not is_trace_read
+    if FULL_SCOPE in ctx.token.scopes:
+        return True
+    return READ_SCOPE in ctx.token.scopes and is_trace_read
 
 
 # --- session cookie ------------------------------------------------------- #
@@ -174,8 +215,33 @@ def require_auth(
         return
     if header_key_ok(request) or _session_ok(request):
         return
-    raise HTTPException(
+    raise _unauthorized()
+
+
+def _unauthorized() -> HTTPException:
+    return HTTPException(
         status_code=401,
         detail="authentication required",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+# Traces hold source code and command output, so they need a key in the header even on
+# an open instance (ALLOW_ANONYMOUS_UPLOAD). Session cookies don't count: the web UI
+# has no trace view, and without API_KEYS the cookie secret is a known value.
+def require_key(
+    request: Request,
+    _key: Annotated[str | None, Security(api_key_scheme)] = None,
+) -> None:
+    """Allow a request only with a full-access API key."""
+    if not header_key_ok(request):
+        raise _unauthorized()
+
+
+def require_trace_reader(
+    request: Request,
+    _key: Annotated[str | None, Security(api_key_scheme)] = None,
+) -> None:
+    """Allow a request with a full-access key or a read-only one."""
+    if not (header_key_ok(request) or validate_read_key(_header_key(request))):
+        raise _unauthorized()

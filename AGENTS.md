@@ -28,6 +28,10 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
 - **MCP tools skip FastAPI dependencies.** `require_auth` doesn't cover `/mcp`;
   `ApiKeyVerifier` does. Parameter checks such as `validate_slug` and the size limit
   have to be called inside each tool.
+- **Agent traces are always private.** Trace routes use `require_key` and
+  `require_trace_reader`, never `require_auth`, which lets everyone in on an open
+  instance. `READ_KEYS` must open nothing else: over MCP, `tool_allowed` closes every
+  tool to them unless it has `TRACE_READ_TAG`.
 - **A locked page is `{slug}.locked`, not `.html`,** so a release that doesn't know about
   passwords answers 404 instead of serving it.
 - **Page cookies are signed with their own key,** derived from the session secret and the
@@ -54,5 +58,6 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
   `valid_state()` in `app/split.py` must accept the same links.
 - **`publish_split`'s input:** the models in `app/split.py` and the example in
   `skills/htmlet-split/SKILL.md`.
-- **The CLI** (`client/htmlet.py`) uses only the standard library and supports Python 3.8+.
+- **Trace size limits:** `MAX_STEP_CHARS` in `app/models.py` and `client/traces.py`.
+- **The CLI** (`client/`) uses only the standard library and supports Python 3.8+.
   The tests run it on 3.15 only.

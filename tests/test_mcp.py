@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -17,11 +18,13 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
+from app import traces
 from app.config import Settings
 from app.main import _MCP_MAX_READ, _mcp_auth, get_page
+from app.models import MAX_STEP_CHARS
 from app.security import ApiKeyVerifier
 
-from .conftest import API_KEY, AUTH, BASE_URL, LIMIT
+from .conftest import API_KEY, AUTH, BASE_URL, LIMIT, READ_KEY
 from .test_split import RECEIPT, data_of
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
@@ -29,15 +32,15 @@ ACCEPT = {"Accept": "application/json, text/event-stream"}
 PASSWORD = "correct horse"
 
 
-def connect(server: str) -> Client:
-    return Client(StreamableHttpTransport(f"{server}/mcp", auth=API_KEY))
+def connect(server: str, key: str = API_KEY) -> Client:
+    return Client(StreamableHttpTransport(f"{server}/mcp", auth=key))
 
 
-def call(server: str, tool: str, **arguments: object) -> Any:  # noqa: ANN401
+def call(server: str, tool: str, *, key: str = API_KEY, **arguments: object) -> Any:  # noqa: ANN401
     """Call one tool and return its structured result."""
 
     async def _call() -> object:
-        async with connect(server) as client:
+        async with connect(server, key) as client:
             result = await client.call_tool(tool, arguments)
             return result.structured_content
 
@@ -129,21 +132,29 @@ def test_mcp_path_is_not_a_page(client: TestClient) -> None:
 
 
 # --- tools ---------------------------------------------------------------- #
-def test_tools_are_listed(server: str) -> None:
+def list_tools(server: str, key: str) -> dict[str, bool | None]:
+    """The tools a key can see, with their read-only hints."""
+
     async def _list() -> dict[str, bool | None]:
-        async with connect(server) as client:
+        async with connect(server, key) as client:
             tools = await client.list_tools()
         return {
             tool.name: tool.annotations.read_only_hint if tool.annotations else None
             for tool in tools
         }
 
-    assert asyncio.run(_list()) == {
+    return asyncio.run(_list())
+
+
+def test_tools_are_listed(server: str) -> None:
+    assert list_tools(server, API_KEY) == {
         "publish_page": None,
         "publish_split": None,
         "list_pages": True,
         "get_page": True,
         "delete_page": None,
+        "list_traces": True,
+        "get_trace": True,
     }
 
 
@@ -205,7 +216,7 @@ def test_publish_split_and_save_the_finished_one(
 
     state = f"r={data['rev']}&a=4-0.1-1.1.1-0.0.1&t=500&m=eq"
     link = f"{page['url']}#{state}"
-    update = {"receipt": RECEIPT, "slug": slug, "finished_link": link}
+    update: dict[str, Any] = {"receipt": RECEIPT, "slug": slug, "finished_link": link}
     with pytest.raises(ToolError, match="set overwrite"):
         call(server, "publish_split", **update)
     assert call(server, "publish_split", **update, overwrite=True)["slug"] == slug
@@ -248,6 +259,154 @@ def test_file_limit_applies(
         call(server, "publish_page", html="x")
 
 
+# --- traces --------------------------------------------------------------- #
+def push_trace(server: str, **changes: object) -> dict:
+    body = {
+        "repo": "owner/name",
+        "branch": "feature",
+        "pr": 12,
+        "agent": "claude-code",
+        "session_id": "session-1",
+        "steps": [
+            {"role": "user", "text": "Add traces"},
+            {"role": "tool_call", "text": "command: ls", "tool": "Bash"},
+            {"role": "assistant", "text": "Done – hotovo"},
+        ],
+    } | changes
+    response = httpx2.post(f"{server}/api/traces", json=body, headers=AUTH)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def read_trace(server: str, key: str = API_KEY, **arguments: object) -> str:
+    """Call get_trace, which returns its page as JSON text."""
+
+    async def _read() -> str:
+        async with connect(server, key) as client:
+            result = await client.call_tool("get_trace", arguments)
+        assert result.structured_content is None  # the page is sent only once
+        [block] = result.content
+        return block.text
+
+    return asyncio.run(_read())
+
+
+@pytest.mark.parametrize("key", [API_KEY, READ_KEY])
+def test_reviewer_finds_and_reads_a_trace(server: str, key: str) -> None:
+    saved = push_trace(server)
+
+    found = call(server, "list_traces", key=key, repo="owner/name", pr=12)
+    assert found["traces"] == [saved]
+
+    first = json.loads(read_trace(server, key, trace_id=saved["id"], limit=2))
+    assert first["trace"] == saved
+    assert [step["text"] for step in first["steps"]] == ["Add traces", "command: ls"]
+    rest = json.loads(
+        read_trace(server, key, trace_id=saved["id"], offset=first["next_offset"])
+    )
+    assert [step["text"] for step in rest["steps"]] == ["Done – hotovo"]
+    assert rest["next_offset"] is None
+
+    talk = json.loads(
+        read_trace(server, key, trace_id=saved["id"], conversation_only=True)
+    )
+    assert [step["index"] for step in talk["steps"]] == [0, 2]
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("\x01" * MAX_STEP_CHARS, 2),  # the longest step there is, as JSON
+        ('"' * 400, 300),
+        ("ok", 2_000),
+    ],
+)
+def test_trace_pages_fit_into_a_model(
+    server: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    count: int,
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_bytes", 5_000_000)
+    step = {"role": "tool_result", "text": text, "tool": "Bash", "time": "2027-01-01"}
+    id_ = push_trace(server, steps=[step] * count)["id"]
+
+    page = read_trace(server, trace_id=id_, limit=1000)
+    assert json.loads(page)["steps"][0]["text"] == text
+    assert len(page) <= 150_000  # the most claude.ai takes from a tool
+    if len(text) < 1000:
+        assert len(page) <= traces.PAGE_CHARS + 1_000  # the trace's own details
+
+
+def test_read_key_only_gets_the_trace_tools(server: str) -> None:
+    call(server, "publish_page", html="original", slug="page")
+    assert list_tools(server, READ_KEY) == {"list_traces": True, "get_trace": True}
+
+    attempts = [
+        ("publish_page", {"html": "x", "slug": "page", "overwrite": True}),
+        ("publish_split", {"receipt": RECEIPT, "slug": "page", "overwrite": True}),
+        ("list_pages", {}),
+        ("get_page", {"slug": "page"}),
+        ("delete_page", {"slug": "page"}),
+    ]
+    for tool, arguments in attempts:
+        with pytest.raises(ToolError, match="insufficient permissions"):
+            call(server, tool, key=READ_KEY, **arguments)
+    assert httpx2.get(f"{server}/page").content == b"original"
+
+
+def test_trace_errors_explain_themselves(server: str) -> None:
+    for trace_id in ("missing", "0" * 16, "../page"):
+        with pytest.raises(ToolError, match="not found"):
+            call(server, "get_trace", trace_id=trace_id)
+    with pytest.raises(ToolError):
+        call(server, "list_traces", repo="not-a-repo")
+
+
+def test_open_instance_hides_the_trace_tools(tmp_path: Path) -> None:
+    """Auth is fixed at import, so an open instance needs a fresh process."""
+    script = """
+import json
+from fastapi.testclient import TestClient
+from app.main import app
+
+def rpc(client, method, params):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    headers = {"Accept": "application/json, text/event-stream", "Host": "localhost"}
+    response = client.post("/mcp", json=body, headers=headers)
+    data = [line[6:] for line in response.text.splitlines() if line[:6] == "data: "]
+    return json.loads(data[-1] if data else response.text)
+
+with TestClient(app) as client:
+    tools = rpc(client, "tools/list", {})["result"]["tools"]
+    print(json.dumps(sorted(tool["name"] for tool in tools)))
+    arguments = {"repo": "owner/name"}
+    call = rpc(client, "tools/call", {"name": "list_traces", "arguments": arguments})
+    print(json.dumps("error" in call or call["result"].get("isError", False)))
+"""
+    env = os.environ | {
+        "ALLOW_ANONYMOUS_UPLOAD": "true",
+        "API_KEYS": "",
+        "API_KEY": "",
+        "READ_KEYS": "",
+        "DATA_DIR": str(tmp_path),
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    tools, denied = (json.loads(line) for line in result.stdout.splitlines())
+    assert tools == [
+        "delete_page",
+        "get_page",
+        "list_pages",
+        "publish_page",
+        "publish_split",
+    ]
+    assert denied is True
+
+
 # --- passwords ------------------------------------------------------------ #
 def test_publish_with_password(server: str) -> None:
     for slug in (None, "report"):
@@ -279,7 +438,11 @@ def test_split_update_keeps_the_password(
         headers=AUTH,
     ).raise_for_status()
 
-    update = {"receipt": RECEIPT, "slug": page["slug"], "overwrite": True}
+    update: dict[str, Any] = {
+        "receipt": RECEIPT,
+        "slug": page["slug"],
+        "overwrite": True,
+    }
 
     assert call(server, "publish_split", **update)["protected"] is True
     assert httpx2.get(url).status_code == 401
