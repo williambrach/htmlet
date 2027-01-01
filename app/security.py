@@ -1,7 +1,8 @@
 """Slug validation, API-key auth, and browser session cookies.
 
-Two ways to authenticate a write request:
+Two ways to authenticate a request to the protected API:
   - `X-API-Key` / `Authorization: Bearer` header — for the CLI and agents.
+    MCP clients use the Bearer form (see ApiKeyVerifier).
   - A signed `hs_session` cookie (set by /api/login) — for the browser UI, so
     the key isn't re-entered on every action. Cookie auth additionally requires
     the `X-HS-Auth: 1` header, which (with SameSite=Strict) blocks CSRF.
@@ -19,12 +20,22 @@ from typing import Annotated
 
 from fastapi import HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
+from fastmcp.server.auth import AccessToken, TokenVerifier
 
 from .config import settings
 
 _SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 RESERVED_SLUGS = frozenset(
-    {"api", "healthz", "health", "robots.txt", "favicon.ico", "favicon.svg", "static"}
+    {
+        "api",
+        "mcp",
+        "healthz",
+        "health",
+        "robots.txt",
+        "favicon.ico",
+        "favicon.svg",
+        "static",
+    }
 )
 SLUG_RULE = "must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and not be a reserved word"
 
@@ -33,7 +44,7 @@ SESSION_COOKIE = "hs_session"
 
 # --- slugs ---------------------------------------------------------------- #
 def is_valid_slug(slug: str) -> bool:
-    return bool(_SLUG_RE.match(slug)) and slug not in RESERVED_SLUGS
+    return bool(_SLUG_RE.fullmatch(slug)) and slug not in RESERVED_SLUGS
 
 
 def validate_slug(slug: str) -> str:
@@ -52,16 +63,32 @@ def _presented_key(x_api_key: str | None, authorization: str | None) -> str | No
 
 
 def validate_api_key(key: str) -> bool:
-    return bool(key) and any(hmac.compare_digest(key, k) for k in settings.api_keys)
+    # Compare bytes: compare_digest raises on non-ASCII strings, which would turn a
+    # bad key into a 500 instead of a 401.
+    presented = key.encode("utf-8", "surrogatepass")
+    return bool(key) and any(
+        hmac.compare_digest(presented, k.encode("utf-8")) for k in settings.api_keys
+    )
 
 
 def _header_key_ok(request: Request) -> bool:
     presented = _presented_key(
         request.headers.get("x-api-key"), request.headers.get("authorization")
     )
-    return bool(presented) and any(
-        hmac.compare_digest(presented, k) for k in settings.api_keys
-    )
+    return presented is not None and validate_api_key(presented)
+
+
+class ApiKeyVerifier(TokenVerifier):
+    """Guard the MCP server with the same API keys as the HTTP API.
+
+    MCP requests never pass through FastAPI dependencies, so require_auth does not
+    cover them; this has to be handed to ``app.mcp(auth=...)``.
+    """
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if not validate_api_key(token.strip()):
+            return None
+        return AccessToken(token=token, client_id="api-key", scopes=[])
 
 
 # --- session cookie ------------------------------------------------------- #

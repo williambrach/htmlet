@@ -5,8 +5,8 @@ Declaring these as path-operation return types lets FastAPI validate, document
 is faster than hand-built ``JSONResponse`` payloads.
 
 Every field here is part of the public wire contract consumed by the browser UI
-(``app/templates/index.html``) and the stdlib CLI client (``client/htmlet.py``),
-so do not rename or drop fields, and do not enable ``exclude_unset``/``exclude_none``.
+(``app/templates/index.html``), the stdlib CLI client (``client/htmlet.py``) and
+MCP clients (the tools in ``app/main.py`` return these models), so do not rename or drop fields, and do not enable ``exclude_unset``/``exclude_none``.
 """
 
 from __future__ import annotations

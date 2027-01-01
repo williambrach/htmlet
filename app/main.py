@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_request
+from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
+from starlette.types import Message
 
 from . import storage
 from .config import settings
@@ -28,6 +33,7 @@ from .models import (
 )
 from .security import (
     SESSION_COOKIE,
+    ApiKeyVerifier,
     is_valid_slug,
     make_session_token,
     require_auth,
@@ -36,33 +42,8 @@ from .security import (
     validate_slug,
 )
 
-try:  # Starlette's multipart size/part-count guard raises this.
-    from starlette.formparsers import MultiPartException
-except ImportError:  # pragma: no cover - defensive against version differences
-
-    class MultiPartException(Exception):
-        pass
-
-
 _TEMPLATE = Path(__file__).parent / "templates" / "index.html"
 _FAVICON = Path(__file__).parent / "static" / "favicon.svg"
-
-
-def _load_favicon() -> bytes | None:
-    """Read the packaged SVG favicon once at import; None if it's missing.
-
-    Unlike the index template (re-read per request so dev edits show live), the
-    favicon is a fixed asset — reading it once avoids per-request disk I/O, and a
-    missing/unreadable file degrades to a 204 instead of a per-request 500 on a
-    path browsers hit implicitly.
-    """
-    try:
-        return (Path(__file__).parent / "static" / "favicon.svg").read_bytes()
-    except OSError:
-        return None
-
-
-_FAVICON_BYTES = _load_favicon()
 
 # CSP for the first-party admin UI (NOT the sandbox CSP used for hosted pages).
 # Allows its own inline script/style, Google Fonts, and same-origin fetches.
@@ -98,7 +79,7 @@ app = FastAPI(
 # Public API routes (no auth): login/logout/session.
 public_api = APIRouter(prefix="/api", tags=["auth"])
 # Protected API routes: auth is enforced once here, at the router level, instead
-# of repeating dependencies=[Depends(require_auth)] on every write endpoint.
+# of repeating dependencies=[Depends(require_auth)] on every endpoint.
 files_api = APIRouter(
     prefix="/api", tags=["files"], dependencies=[Depends(require_auth)]
 )
@@ -146,6 +127,26 @@ async def _read_body_capped(request: Request, cap: int | None = None) -> bytes:
     return b"".join(chunks)
 
 
+def _with_capped_body(request: Request, cap: int) -> Request:
+    """Return the request with its body limited to ``cap`` bytes as it is read.
+
+    For ``request.form()``: Starlette's ``max_part_size`` bounds text fields but not
+    file parts, so a chunked upload (no Content-Length to reject up front) would
+    otherwise be spooled to disk in full before its size is known.
+    """
+    total = 0
+
+    async def receive() -> Message:
+        nonlocal total
+        message = await request.receive()
+        total += len(message.get("body", b""))
+        if total > cap:
+            raise HTTPException(413, f"payload too large (limit {cap} bytes)")
+        return message
+
+    return Request(request.scope, receive)
+
+
 async def _extract_upload(request: Request) -> tuple[bytes, str | None]:
     """Read upload content + optional slug.
 
@@ -158,26 +159,17 @@ async def _extract_upload(request: Request) -> tuple[bytes, str | None]:
     payload_slug: str | None = None
 
     if content_type.startswith("multipart/form-data"):
-        # Bound each part to the configured limit (Starlette defaults to 1 MiB,
-        # which would otherwise silently reject 1-5 MiB web-UI uploads) and cap
-        # the number of parts so a multipart body can't buffer unbounded memory.
-        try:
-            form = await request.form(
-                max_part_size=settings.max_upload_bytes, max_files=1, max_fields=2
-            )
-        except MultiPartException:
-            raise HTTPException(
-                413,
-                f"multipart upload too large or malformed (limit {settings.max_upload_bytes} bytes)",
-            )
+        # Cap the whole body while it streams in (413), so a multipart upload can't
+        # buffer unbounded memory or disk. Starlette itself answers 400 to malformed
+        # bodies and to too many parts.
+        capped = _with_capped_body(request, settings.max_upload_bytes)
+        form = await capped.form(
+            max_part_size=settings.max_upload_bytes, max_files=1, max_fields=2
+        )
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             raise HTTPException(400, "multipart upload must include a 'file' field")
         data = await upload.read()
-        if len(data) > settings.max_upload_bytes:
-            raise HTTPException(
-                413, f"payload too large (limit {settings.max_upload_bytes} bytes)"
-            )
         form_slug = form.get("slug")
         if isinstance(form_slug, str) and form_slug.strip():
             payload_slug = form_slug.strip()
@@ -206,9 +198,9 @@ def _serve_headers() -> dict[str, str]:
 async def _extract_login_key(request: Request) -> str | None:
     """Read the API key from an X-API-Key header, JSON `{key}`, or a form field.
 
-    The body is read with a tight cap (`_LOGIN_MAX_BODY`): this is the only
-    unauthenticated body-reading endpoint, so it must not buffer an attacker's
-    arbitrarily large body into memory.
+    The body is read with a tight cap (`_LOGIN_MAX_BODY`, per field for multipart):
+    this is the only unauthenticated body-reading endpoint, so it must not buffer an
+    attacker's arbitrarily large body into memory.
     """
     if request.headers.get("x-api-key"):
         return request.headers["x-api-key"].strip()
@@ -227,13 +219,11 @@ async def _extract_login_key(request: Request) -> str | None:
         key = values.get("key", [None])[0]
         return key.strip() if isinstance(key, str) else None
     if content_type.startswith("multipart/form-data"):
-        # Multipart login is unusual; bound each part tightly and allow no files.
-        try:
-            form = await request.form(
-                max_part_size=_LOGIN_MAX_BODY, max_files=0, max_fields=2
-            )
-        except MultiPartException:
-            raise HTTPException(413, "login payload too large")
+        # Multipart login is unusual; bound each field tightly and allow no files
+        # (Starlette answers 400 when a limit is exceeded).
+        form = await request.form(
+            max_part_size=_LOGIN_MAX_BODY, max_files=0, max_fields=2
+        )
         key = form.get("key")
         return key.strip() if isinstance(key, str) else None
     return None
@@ -392,7 +382,10 @@ def list_files(
     limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> FileList:
-    base = _public_base(request)
+    return _file_list(_public_base(request), limit, offset)
+
+
+def _file_list(base: str, limit: int, offset: int) -> FileList:
     page, total = storage.list_files(limit=limit, offset=offset)
     return FileList(
         total=total,
@@ -416,13 +409,123 @@ def delete_file(slug: str) -> DeleteResult:
     return DeleteResult(deleted=slug)
 
 
-# Register the API routers BEFORE the catch-all below so /api/* is never shadowed.
 app.include_router(public_api)
 app.include_router(files_api)
 
 
 # --------------------------------------------------------------------------- #
-# Public catch-all — MUST stay last (after the include_router calls above) so it
+# MCP server at /mcp: the protected API as tools for AI assistants.
+# --------------------------------------------------------------------------- #
+# The MCP server only answers requests for hosts it knows (DNS-rebinding
+# protection). Localhost always works; BASE_URL already names the public host.
+if settings.base_url:
+    os.environ.setdefault("FASTAPI_PUBLIC_URL", settings.base_url)
+
+
+def _mcp_auth() -> ApiKeyVerifier | None:
+    """Without auth the tools are open to anyone, so drop it only for the explicit
+    open-instance mode that require_auth also lets through.
+    """
+    if settings.allow_anonymous and not settings.api_keys:
+        return None
+    return ApiKeyVerifier()
+
+
+mcp = app.mcp(
+    auth=_mcp_auth(),
+    instructions=(
+        "Publish single, self-contained HTML pages at public URLs. Anyone with the "
+        "URL can open a page, so never publish secrets or private data. After "
+        "publishing, give the user the returned url."
+    ),
+)
+
+SlugArg = Annotated[str, Field(description="The page's URL name, e.g. 'q3-report'.")]
+
+
+@contextmanager
+def _tool_errors() -> Iterator[None]:
+    """Give agents the API's own error messages; other exceptions stay masked."""
+    try:
+        yield
+    except HTTPException as exc:
+        raise ToolError(exc.detail) from exc
+    except storage.StorageFull as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(annotations={"destructiveHint": True, "openWorldHint": True})
+def publish_page(
+    html: Annotated[
+        str,
+        Field(
+            description="A complete HTML document. Inline all CSS and JS, and embed "
+            "images as data: URIs."
+        ),
+    ],
+    slug: Annotated[
+        str | None,
+        Field(
+            description="URL name: letters, digits, '-' and '_', e.g. 'q3-report'. "
+            "Omit it to get an automatic one."
+        ),
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        Field(
+            description="Replace the page if the slug is taken. Use this to update a "
+            "page without changing its URL."
+        ),
+    ] = False,
+) -> FileRef:
+    """Publish an HTML page and return its public URL."""
+    data = html.encode("utf-8")
+    with _tool_errors():
+        if not data:
+            raise ToolError("empty upload")
+        if len(data) > settings.max_upload_bytes:
+            raise ToolError(
+                f"payload too large (limit {settings.max_upload_bytes} bytes)"
+            )
+        if not slug:
+            slug = storage.save_auto(data)
+        elif overwrite:
+            storage.save_overwrite(validate_slug(slug), data)
+        elif not storage.save_new(validate_slug(slug), data):
+            raise ToolError(
+                f"slug '{slug}' already exists; set overwrite to replace that page"
+            )
+    return FileRef(slug=slug, url=_url(get_http_request(), slug), size=len(data))
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+def list_pages(
+    limit: Annotated[int, Field(ge=1, le=1000)] = 100,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> FileList:
+    """List published pages, sorted by slug. ``total`` counts all of them."""
+    return _file_list(_public_base(get_http_request()), limit, offset)
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+def get_page(slug: SlugArg) -> str:
+    """Return a published page's HTML source, e.g. to edit and republish it."""
+    with _tool_errors():
+        data = storage.read(validate_slug(slug))
+    if data is None:
+        raise ToolError("not found")
+    return data.decode("utf-8", "replace")
+
+
+@mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
+def delete_page(slug: SlugArg) -> DeleteResult:
+    """Permanently delete a page. Its public link stops working."""
+    with _tool_errors():
+        return delete_file(slug)
+
+
+# --------------------------------------------------------------------------- #
+# Public catch-all — MUST stay last (after the routers and MCP server above) so it
 # never shadows the routes above. (RESERVED_SLUGS is a second line of defense.)
 # --------------------------------------------------------------------------- #
 @app.get("/{name}", include_in_schema=False)

@@ -23,6 +23,7 @@ _WEAK_API_KEYS = frozenset(
         "change-me",
         "changeme",
         "change_me",
+        "replace_with_openssl_rand_hex_32",  # the .env.example placeholder
         "replace-me",
         "password",
         "secret",

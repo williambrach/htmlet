@@ -7,9 +7,10 @@ requires-python = ">=3.13"
 license = { text = "MIT" }
 # fastapi[standard] bundles the `fastapi` CLI (fastapi run/dev), uvicorn[standard]
 # (uvloop/httptools/websockets), and python-multipart — so the launcher and the
-# multipart parser come from one declared dependency.
+# multipart parser come from one declared dependency. The mcp extra is the MCP
+# server at /mcp.
 dependencies = [
-    "fastapi[standard]>=0.136",
+    "fastapi[standard,mcp]>=0.170.9",
 ]
 
 [project.scripts]
@@ -31,6 +32,9 @@ packages = ["app", "client"]
 "app/templates/index.html" = "app/templates/index.html"
 "app/static/favicon.svg" = "app/static/favicon.svg"
 
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 
 [tool.ruff]
@@ -65,7 +69,7 @@ target-version = "py313"  # keep in sync with requires-python
 
 
 [tool.ruff.lint]
-#https://beta.ruff.rs/docs/rules/
+# https://docs.astral.sh/ruff/rules/
 select = [
     "E",  # pycodestyle errors
     "W",  # pycodestyle warnings
@@ -117,6 +121,7 @@ known-third-party = ["fastapi", "pydantic", "starlette"]
 
 [dependency-groups]
 dev = [
+    "pytest>=9.2.0",
     "ruff>=0.15.17",
     "ty>=0.0.49",
 ]

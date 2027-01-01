@@ -1,7 +1,7 @@
 """Filesystem storage. Each slug maps to ``{data_dir}/{slug}.html``.
 
-Writes are atomic; auto-slugs are allocated race-safely with O_EXCL and an
-in-process high-water mark so repeated auto-uploads don't rescan the directory.
+Replacing a page is atomic (temp file, then rename). A new page claims its name
+with O_EXCL, so two uploads can't take the same slug, and is then written in place.
 """
 
 from __future__ import annotations
@@ -68,8 +68,9 @@ def _ensure_capacity() -> None:
 
 
 def save_new(slug: str, data: bytes) -> bool:
-    """Atomically create a new file. Return False if the slug already exists.
+    """Create a new file. Return False if the slug already exists.
 
+    Claiming the name is atomic (O_EXCL); the content is written after that.
     Raises StorageFull if the file-count limit is reached.
     """
     _ensure_capacity()
@@ -114,8 +115,9 @@ def _scan_auto_high(prefix: str) -> int:
 def save_auto(data: bytes) -> str:
     """Save under the next free ``{prefix}-N`` slug and return it.
 
-    Uses a cached high-water mark for O(1) amortized allocation; the O_EXCL
-    create handles any cache staleness or cross-process races by retrying.
+    A cached high-water mark saves rescanning for the highest number each time (the
+    MAX_FILES check still counts files on every save). If the cache is stale or
+    another process took the number, the O_EXCL create fails and the next is tried.
     """
     global _auto_high
     prefix = settings.slug_prefix

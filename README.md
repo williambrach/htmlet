@@ -55,7 +55,7 @@ needs no clone — one curl against your server:
 mkdir -p ~/.claude/skills/htmlet && curl -fsSL https://your-domain/skill.md -o ~/.claude/skills/htmlet/SKILL.md
 
 # Codex
-mkdir -p ~/.codex/skills/htmlet && curl -fsSL https://your-domain/skill.md -o ~/.codex/skills/htmlet/SKILL.md
+mkdir -p ~/.agents/skills/htmlet && curl -fsSL https://your-domain/skill.md -o ~/.agents/skills/htmlet/SKILL.md
 ```
 
 (No server yet? Swap the URL for
@@ -66,7 +66,25 @@ things like *"publish this report with htmlet"* — the agent uploads the file a
 returns the shareable link. Named slugs are idempotent, so the agent can keep
 updating a page without changing its URL.
 
+**MCP** — every instance is also an [MCP](https://modelcontextprotocol.io) server
+at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages.
+It takes the same API keys, sent as a bearer token:
+
+```bash
+# Claude Code
+claude mcp add --transport http htmlet https://your-domain/mcp --header "Authorization: Bearer $HTMLET_KEY"
+
+# Codex
+codex mcp add htmlet --url https://your-domain/mcp --bearer-token-env-var HTMLET_KEY
+```
+
+On a public domain, set `BASE_URL`: `/mcp` refuses hosts it doesn't know. MCP
+requests are capped at 4 MiB, so use the API or CLI for larger pages.
+
 ## Config
 
 Everything is an environment variable — see [.env.example](.env.example).
 Only `API_KEYS` is required (comma-separated: add a key per user, remove one to revoke).
+A few rarely needed ones (such as `SLUG_PREFIX`) are only in
+[app/config.py](app/config.py); to set those, add them to `environment:` in the
+compose file.

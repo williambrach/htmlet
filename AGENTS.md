@@ -1,0 +1,46 @@
+# htmlet
+
+A small FastAPI service that hosts single HTML files at public URLs. Uploading needs
+an API key; viewing is public. [README.md](README.md) covers use and deployment.
+
+## Commands
+
+```bash
+uv sync --python 3.13    # on 3.15 a locked dependency (rignore) has no wheel and fails to build
+uv run pytest
+uv run ruff check .
+uv run ruff format .
+uv run ty check
+API_KEYS=$(openssl rand -hex 32) uv run fastapi dev    # refuses to start without a real key
+```
+
+CI runs only pytest before it builds and pushes the image, so run ruff and ty locally.
+
+## What the code doesn't make obvious
+
+- **Hosting untrusted HTML and JavaScript is the product.** The sandbox CSP in
+  `app/config.py` gives each page its own opaque origin. Adding `allow-same-origin`
+  to it would let an uploaded page act as the admin when opened on the host they signed
+  in on.
+- **Settings are read once, at import.** So are the MCP server's auth and allowed
+  hosts. Tests patch attributes on `settings`; changing the environment has no effect.
+- **MCP tools skip FastAPI dependencies.** `require_auth` doesn't cover `/mcp`;
+  `ApiKeyVerifier` does. Parameter checks such as `validate_slug` and the size limit
+  have to be called inside each tool.
+- **New top-level routes** go above the catch-all `/{name}` in `app/main.py`, and their
+  name goes in `RESERVED_SLUGS`. Otherwise someone can publish a page under that name
+  that nobody can open.
+- **API errors are JSON `{"detail": ...}`, including 413.** That's why the upload cap is
+  our own code: FastAPI's `max_body_size` answers oversized requests in plain text.
+
+## Keep in sync
+
+- **Dependencies:** `pyproject.toml` and `uv.lock` are for development and tests. The image
+  installs its own unpinned list from the `Dockerfile`.
+- **A new environment variable:** `app/config.py`, `.env.example`, and `environment:` in
+  both `docker-compose.yml` and `docs/traefik/docker-compose.yml`. Compose passes only the
+  variables listed there.
+- **API changes:** the web UI, `client/htmlet.py`, the MCP tools, and
+  `skills/htmlet/SKILL.md`, which every instance serves to agents at `/skill.md`.
+- **The CLI** (`client/htmlet.py`) uses only the standard library and supports Python 3.8+.
+  The tests run it on 3.13 only.

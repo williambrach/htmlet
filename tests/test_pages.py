@@ -1,0 +1,68 @@
+"""Public routes: hosted pages and the app's own assets."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config
+
+from .conftest import AUTH
+
+
+@pytest.mark.parametrize("path", ["/page", "/page.html"])
+def test_hosted_page_is_public_and_sandboxed(client: TestClient, path: str) -> None:
+    client.put("/api/files/page", content=b"<h1>hi", headers=AUTH)
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.content == b"<h1>hi"
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert response.headers["content-security-policy"] == config.DEFAULT_CSP
+    assert response.headers["cache-control"] == config.DEFAULT_CACHE_CONTROL
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("path", ["/missing", "/bad.slug", "/api/missing"])
+def test_unknown_paths_are_404(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type"),
+    [
+        ("/", "text/html"),
+        ("/healthz", "text/plain"),
+        ("/robots.txt", "text/plain"),
+        ("/favicon.ico", "image/svg+xml"),
+        ("/favicon.svg", "image/svg+xml"),
+        ("/skill.md", "text/markdown"),
+        ("/api/docs", "text/html"),
+    ],
+)
+def test_app_routes_are_not_shadowed_by_pages(
+    client: TestClient, path: str, content_type: str
+) -> None:
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(content_type)
+
+
+def test_admin_ui_cannot_be_framed(client: TestClient) -> None:
+    policy = client.get("/").headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in policy
+
+
+def test_openapi_lists_only_the_json_api(client: TestClient) -> None:
+    schema = client.get("/api/openapi.json").json()
+
+    assert set(schema["paths"]) == {
+        "/api/login",
+        "/api/logout",
+        "/api/session",
+        "/api/upload",
+        "/api/files",
+        "/api/files/{slug}",
+    }
+    assert schema["paths"]["/api/files"]["get"]["security"] == [{"APIKeyHeader": []}]

@@ -46,8 +46,9 @@ HTML beats Markdown at information density — use that when authoring the page
 ## Publish a page
 
 Pages must be a **single self-contained HTML file** — inline all CSS/JS and
-embed images as `data:` URIs. Served pages run in a sandboxed opaque origin
-(scripts allowed, but no cookies/storage from the host domain).
+embed images as `data:` URIs. Served pages run in a sandboxed opaque origin:
+scripts work, but `localStorage`, `sessionStorage`, IndexedDB and cookies throw a
+`SecurityError`, so keep page state in memory.
 
 **Auto-named URL** (server picks `html-N`; fails with 413 if over the size cap,
 default 5 MiB):
@@ -68,9 +69,9 @@ curl -fsS -X PUT --data-binary @page.html \
 ```
 
 Slug rules: `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, and not one of the reserved
-words `api`, `health`, `healthz`, `robots.txt`, `favicon.ico`, `favicon.svg`,
-`static`. Prefer short kebab-case names describing the page (`q3-report`,
-`perf-dashboard`).
+words `api`, `mcp`, `health`, `healthz`, `robots.txt`, `favicon.ico`,
+`favicon.svg`, `static`. Prefer short kebab-case names describing the page
+(`q3-report`, `perf-dashboard`).
 
 After publishing, always give the user the returned `url` as the deliverable.
 Updating an existing page keeps its URL — reuse the same slug via PUT; don't

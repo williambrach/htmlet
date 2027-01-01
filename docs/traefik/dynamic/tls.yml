@@ -1,5 +1,5 @@
 # Traefik file-provider dynamic config: a "modern" TLS profile referenced by the
-# routers in docker-compose.traefik.yml as `tls.options=modern@file`.
+# routers in ../docker-compose.yml as `tls.options=modern@file`.
 tls:
   options:
     modern:
