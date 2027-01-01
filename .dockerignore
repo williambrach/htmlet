@@ -1,5 +1,5 @@
-# The image only COPYs app/ and skills/ (deps come from the registry), so keep
-# everything else out of the build context for faster, leaner builds.
+# The image only COPYs app/, skills/, pyproject.toml and uv.lock, so keep everything
+# else out of the build context for faster, leaner builds.
 .git
 .gitignore
 .venv

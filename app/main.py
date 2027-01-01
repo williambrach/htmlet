@@ -442,6 +442,11 @@ mcp = app.mcp(
 
 SlugArg = Annotated[str, Field(description="The page's URL name, e.g. 'q3-report'.")]
 
+# get_page puts the whole page into the model's context, so it stops far below the
+# upload limit: claude.ai takes about 150,000 characters from a tool, and UTF-8 never
+# has more characters than bytes. Larger pages are public: the error gives the URL.
+_MCP_MAX_READ = 150_000
+
 
 @contextmanager
 def _tool_errors() -> Iterator[None]:
@@ -507,13 +512,23 @@ def list_pages(
     return _file_list(_public_base(get_http_request()), limit, offset)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+# No output schema: with one, FastMCP sends the HTML twice, as text and as
+# structured content.
+@mcp.tool(annotations={"readOnlyHint": True}, output_schema=None)
 def get_page(slug: SlugArg) -> str:
-    """Return a published page's HTML source, e.g. to edit and republish it."""
+    """Return a published page's HTML source, e.g. to edit and republish it.
+
+    Pages over 150,000 bytes are refused; download those from their URL instead.
+    """
     with _tool_errors():
         data = storage.read(validate_slug(slug))
     if data is None:
         raise ToolError("not found")
+    if len(data) > _MCP_MAX_READ:
+        raise ToolError(
+            f"page too large to return ({len(data)} bytes, limit {_MCP_MAX_READ}); "
+            f"download it from {_url(get_http_request(), slug)}"
+        )
     return data.decode("utf-8", "replace")
 
 
