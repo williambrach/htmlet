@@ -5,8 +5,9 @@
 #   * The app is NOT exposed on the host — it is reachable ONLY through Traefik,
 #     on an `internal` Docker network with no outbound route.
 #   * A request-header size cap at the edge (blunts header floods).
-#   * Rate limits (the app itself has none): tight on ADMIN_HOST/api/login, looser
-#     elsewhere. /api/login on PAGES_HOST only gets the looser pages limit.
+#   * Rate limits: tight on ADMIN_HOST/api/login and on /api/unlock/ (both hosts),
+#     looser elsewhere. /api/login on PAGES_HOST only gets the looser pages limit.
+#     The app itself limits only page unlock attempts.
 #   * A SEPARATE host for sharing pages. Both hosts serve the whole app, so sign in
 #     only on ADMIN_HOST: then PAGES_HOST never holds a session cookie. On either
 #     host, the sandbox CSP is what keeps an uploaded page away from the session.
@@ -123,6 +124,14 @@ services:
       - traefik.http.routers.htmlet-login.tls.certresolver=le
       - traefik.http.routers.htmlet-login.tls.options=modern@file
       - traefik.http.routers.htmlet-login.middlewares=sec-headers@docker,admin-frame@docker,ratelimit-login@docker,maxconn@docker
+
+      # --- Page unlock attempts, on both hosts: same tight limit as login ---
+      - traefik.http.routers.htmlet-unlock.rule=(Host(`${ADMIN_HOST}`) || Host(`${PAGES_HOST}`)) && PathPrefix(`/api/unlock/`)
+      - traefik.http.routers.htmlet-unlock.priority=100
+      - traefik.http.routers.htmlet-unlock.entrypoints=websecure
+      - traefik.http.routers.htmlet-unlock.tls.certresolver=le
+      - traefik.http.routers.htmlet-unlock.tls.options=modern@file
+      - traefik.http.routers.htmlet-unlock.middlewares=sec-headers@docker,ratelimit-login@docker,maxconn@docker
 
       # --- Router 2: everything else on the admin host (UI, API, /mcp) ---
       - traefik.http.routers.htmlet-admin.rule=Host(`${ADMIN_HOST}`)

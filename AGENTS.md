@@ -1,7 +1,8 @@
 # htmlet
 
 A small FastAPI service that hosts single HTML files at public URLs. Uploading needs
-an API key; viewing is public. [README.md](README.md) covers use and deployment.
+an API key; viewing is public unless a page has a password. [README.md](README.md)
+covers use and deployment.
 
 ## Commands
 
@@ -27,10 +28,15 @@ CI runs only pytest before it builds and pushes the image, so run ruff and ty lo
 - **MCP tools skip FastAPI dependencies.** `require_auth` doesn't cover `/mcp`;
   `ApiKeyVerifier` does. Parameter checks such as `validate_slug` and the size limit
   have to be called inside each tool.
-- **Agent traces are private, pages are public.** Trace routes use `require_key` and
+- **Agent traces are always private.** Trace routes use `require_key` and
   `require_trace_reader`, never `require_auth`, which lets everyone in on an open
   instance. `READ_KEYS` must open nothing else: over MCP, `tool_allowed` closes every
   tool to them unless it has `TRACE_READ_TAG`.
+- **A locked page is `{slug}.locked`, not `.html`,** so a release that doesn't know about
+  passwords answers 404 instead of serving it.
+- **Page cookies are signed with their own key,** derived from the session secret and the
+  page's hash. A page cookie is never an admin session, and dies when the password changes.
+- **Only two scrypt calls run at once.** Each needs 16 MiB and the container has 512 MB.
 - **New top-level routes** go above the catch-all `/{name}` in `app/main.py`, and their
   name goes in `RESERVED_SLUGS`. Otherwise someone can publish a page under that name
   that nobody can open.

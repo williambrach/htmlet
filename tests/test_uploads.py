@@ -48,6 +48,7 @@ def test_raw_uploads_get_sequential_slugs(client: TestClient) -> None:
         "url": f"{BASE_URL}/html-1",
         "size": 4,
         "created": True,
+        "protected": False,
     }
     assert second.json()["slug"] == "html-2"
     assert client.get("/html-2").content == b"<p>22"
@@ -110,7 +111,12 @@ def test_put_creates_then_replaces(client: TestClient) -> None:
     replaced = client.put("/api/files/page", content=b"three", headers=AUTH)
 
     assert created.status_code == replaced.status_code == 200
-    assert replaced.json() == {"slug": "page", "url": f"{BASE_URL}/page", "size": 5}
+    assert replaced.json() == {
+        "slug": "page",
+        "url": f"{BASE_URL}/page",
+        "size": 5,
+        "protected": False,
+    }
     assert client.get("/page").content == b"three"
 
 

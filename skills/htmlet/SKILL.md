@@ -6,8 +6,9 @@ description: Publish an HTML file to the user's self-hosted htmlet server and ge
 # htmlet — publish HTML to a shareable URL
 
 htmlet hosts single HTML files at clean public URLs (`$HTMLET_SERVER/<slug>`).
-Uploading needs an API key; viewing is public — **anyone with the URL can open
-the page, so never publish secrets, tokens, or private data**.
+Uploading needs an API key; viewing is public unless the page has a password —
+**without one, anyone with the URL can open the page, so never publish secrets,
+tokens, or private data**.
 
 ## Setup check
 
@@ -77,14 +78,37 @@ After publishing, always give the user the returned `url` as the deliverable.
 Updating an existing page keeps its URL — reuse the same slug via PUT; don't
 POST a new auto slug for a new revision of the same page.
 
+## Password-protect a page
+
+Only when the user asks. Passwords are 8 to 256 characters.
+
+Do not run this command yourself. A variable set in the user's terminal does not
+reach your shell. Fill in the file and the page name. Then ask the user to run
+the whole block in their own terminal, with `HTMLET_SERVER` and `HTMLET_KEY` set
+there. This keeps the password out of the conversation.
+
+```bash
+read -rs PAGE_PASSWORD && \
+curl -fsS -X PUT -F file=@page.html --form-string "password=$PAGE_PASSWORD" \
+  -H "X-API-Key: $HTMLET_KEY" "$HTMLET_SERVER/api/files/my-report"
+# → {"slug":"my-report",…,"protected":true}
+```
+
+Tell the user that the terminal waits without showing anything. They type the
+password and press Enter. Ask them to paste back the JSON reply.
+
+Check that the reply has `"protected": true`. If it does not, tell the user the
+page is public. Tell them to send the password separately from the link. Updating
+a page without `password` keeps the one it has.
+
 ## Manage pages
 
 ```bash
 # List hosted pages (paged; total/count/offset in the response)
 curl -fsS -H "X-API-Key: $HTMLET_KEY" "$HTMLET_SERVER/api/files"
 
-# Download a page's HTML (public, no key needed)
-curl -fsS "$HTMLET_SERVER/my-report" -o my-report.html
+# Download a page's HTML (the key is only needed for a locked page)
+curl -fsS -H "X-API-Key: $HTMLET_KEY" "$HTMLET_SERVER/my-report" -o my-report.html
 
 # Delete a page (confirm with the user first — this breaks the public link)
 curl -fsS -X DELETE -H "X-API-Key: $HTMLET_KEY" "$HTMLET_SERVER/api/files/my-report"
@@ -128,7 +152,7 @@ code. A read-only key (`READ_KEYS` on the server) is enough for this.
 
 | Status | Meaning | What to do |
 | --- | --- | --- |
-| 400 | empty upload or invalid slug | fix the slug / check the file isn't empty |
+| 400 | empty upload, invalid slug or bad password | fix what `detail` names |
 | 401 | bad or missing API key, or a read-only key used for more than reading traces | ask the user to check `HTMLET_KEY` |
 | 409 | slug already exists (POST only) | use `PUT /api/files/<slug>` to overwrite |
 | 413 | file exceeds the size cap (default 5 MiB) | shrink the page (strip embedded assets) |

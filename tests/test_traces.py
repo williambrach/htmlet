@@ -317,3 +317,21 @@ def test_header_stays_on_one_line(client: TestClient, settings: Settings) -> Non
     lines = (settings.data_dir / "traces" / f"{id_}.jsonl").read_bytes().split(b"\n")
     assert json.loads(lines[0])["title"] == "two\nlines\u2028here"
     assert len(lines) == 1 + 4 + 1
+
+
+def test_read_key_does_not_open_a_locked_page(client: TestClient) -> None:
+    """A full key opens any locked page; READ_KEYS must not."""
+    client.put(
+        "/api/files/report",
+        files={"file": ("a.html", b"top secret")},
+        data={"password": "correct horse"},
+        headers=AUTH,
+    ).raise_for_status()
+
+    assert client.get("/report", headers=AUTH).content == b"top secret"
+    refused = client.get("/report", headers=READ_AUTH)
+    assert refused.status_code == 401
+    assert b"top secret" not in refused.content
+    for method in ("PUT", "DELETE"):
+        path = "/api/files/report/password"
+        assert client.request(method, path, headers=READ_AUTH).status_code == 401

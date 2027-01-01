@@ -4,24 +4,33 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Annotated
-from urllib.parse import parse_qs
+from typing import Annotated, Any
+from urllib.parse import parse_qs, parse_qsl
 
+import anyio.to_thread
+from anyio import CapacityLimiter
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.dependencies import get_http_request
-from fastmcp.server.middleware import AuthMiddleware
-from pydantic import Field, ValidationError
+from fastmcp.server.middleware import (
+    AuthMiddleware,
+    CallNext,
+    Middleware,
+    MiddlewareContext,
+)
+from pydantic import Field
+from pydantic import ValidationError as PydanticValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.types import Message
 
-from . import split, storage, traces
+from . import passwords, split, storage, traces
 from .config import settings
 from .models import (
     DeleteResult,
@@ -29,6 +38,7 @@ from .models import (
     FileList,
     FileRef,
     OkResult,
+    PagePassword,
     RepoName,
     SessionStatus,
     TraceInfo,
@@ -41,6 +51,7 @@ from .security import (
     SESSION_COOKIE,
     TRACE_READ_TAG,
     ApiKeyVerifier,
+    header_key_ok,
     is_valid_slug,
     make_session_token,
     require_auth,
@@ -50,6 +61,13 @@ from .security import (
     tool_allowed,
     validate_api_key,
     validate_slug,
+)
+from .unlock import (
+    client_key,
+    is_unlocked,
+    page_query,
+    set_unlock_cookie,
+    unlock_page,
 )
 
 _TEMPLATE = Path(__file__).parent / "templates" / "index.html"
@@ -120,8 +138,8 @@ def _reject_oversized_content_length(request: Request) -> None:
         )
 
 
-# An API key is tiny; bound the one unauthenticated body endpoint (/api/login) so
-# a large body can't be buffered into memory before auth (see _extract_login_key).
+# API keys and page passwords are tiny; bound the unauthenticated body endpoints
+# (/api/login and /api/unlock) so a large body can't be buffered into memory.
 _LOGIN_MAX_BODY = 64 * 1024
 
 
@@ -157,18 +175,54 @@ def _with_capped_body(request: Request, cap: int) -> Request:
     return Request(request.scope, receive)
 
 
-async def _extract_upload(request: Request) -> tuple[bytes, str | None]:
-    """Read upload content + optional slug.
+# What json.loads raises for a bad body; RecursionError is for very deep nesting.
+_BAD_JSON = (ValueError, RecursionError)
 
-    Accepts multipart/form-data (``file`` field, optional ``slug`` field) OR a
-    raw request body. Slug may also arrive via the ``slug`` query param or
-    ``Slug`` header. Returns ``(content_bytes, slug_or_none)``.
+_PASSWORD_PLACE = "send the password as the multipart field 'password'"
+# What `curl -d password=...` appends to HTML: the field in plain text after a tag.
+_APPENDED_PASSWORD = re.compile(rb">[^<>]*&password=", re.IGNORECASE)
+
+
+def _body_has_password(content_type: str, data: bytes) -> bool:
+    """Whether a body taken as raw HTML is really a form or JSON with a password."""
+    start = data.removeprefix(b"\xef\xbb\xbf").lstrip()
+    media_type = content_type.split(";")[0].strip().lower()
+    names: list[str] = []
+    if media_type == "application/x-www-form-urlencoded":
+        if start[:1] != b"<":
+            names = [name for name, _ in parse_qsl(data.decode("latin-1"), True)]
+        elif _APPENDED_PASSWORD.search(data, max(data.rfind(b"</"), 0)):
+            return True
+    # curl -d labels JSON as a form unless told otherwise.
+    if start[:1] == b"{" or media_type == "application/json":
+        try:
+            body = json.loads(data)
+        except _BAD_JSON:
+            body = None
+        if isinstance(body, dict):
+            names += [str(name) for name in body]
+    return any(name.lower() == "password" for name in names)
+
+
+async def _extract_upload(request: Request) -> tuple[bytes, str | None, str | None]:
+    """Read upload content + optional slug and password.
+
+    Accepts multipart/form-data (``file`` field, optional ``slug`` and ``password``
+    fields) OR a raw request body. Slug may also arrive via the ``slug`` query param
+    or ``Slug`` header; a password only as a field, and one sent any other way is
+    refused, not ignored, so the page isn't published without it.
+    Returns ``(content_bytes, slug_or_none, password_or_none)``.
     """
+    if "password" in request.headers or any(
+        name.lower() == "password" for name in request.query_params
+    ):
+        raise HTTPException(400, _PASSWORD_PLACE)
     _reject_oversized_content_length(request)
     content_type = request.headers.get("content-type", "")
     payload_slug: str | None = None
+    password: str | None = None
 
-    if content_type.startswith("multipart/form-data"):
+    if content_type.lower().startswith("multipart/form-data"):
         # Cap the whole body while it streams in (413), so a multipart upload can't
         # buffer unbounded memory or disk. Starlette itself answers 400 to malformed
         # bodies and to too many parts.
@@ -183,14 +237,22 @@ async def _extract_upload(request: Request) -> tuple[bytes, str | None]:
         form_slug = form.get("slug")
         if isinstance(form_slug, str) and form_slug.strip():
             payload_slug = form_slug.strip()
+        for name, value in form.multi_items():
+            if name.lower() != "password":
+                continue
+            if name != "password" or not isinstance(value, str):
+                raise HTTPException(400, _PASSWORD_PLACE)
+            password = value
     else:
         data = await _read_body_capped(request)
+        if _body_has_password(content_type, data):
+            raise HTTPException(400, _PASSWORD_PLACE)
 
     slug = (
         payload_slug or request.query_params.get("slug") or request.headers.get("slug")
     )
     slug = slug.strip() if isinstance(slug, str) and slug.strip() else None
-    return data, slug
+    return data, slug, password
 
 
 def _serve_headers() -> dict[str, str]:
@@ -209,8 +271,8 @@ async def _extract_login_key(request: Request) -> str | None:
     """Read the API key from an X-API-Key header, JSON `{key}`, or a form field.
 
     The body is read with a tight cap (`_LOGIN_MAX_BODY`, per field for multipart):
-    this is the only unauthenticated body-reading endpoint, so it must not buffer an
-    attacker's arbitrarily large body into memory.
+    the endpoint is unauthenticated, so it must not buffer an attacker's arbitrarily
+    large body into memory.
     """
     if request.headers.get("x-api-key"):
         return request.headers["x-api-key"].strip()
@@ -249,6 +311,58 @@ def _set_session_cookie(response: Response, request: Request) -> None:
         secure=request.url.scheme == "https",
         path="/",
     )
+
+
+@contextmanager
+def password_errors() -> Iterator[None]:
+    """Answer a refused page password with the API's own errors."""
+    try:
+        yield
+    except passwords.PasswordError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except passwords.PasswordBusy:
+        raise HTTPException(
+            503,
+            "the server is busy, try again in a moment",
+            headers={"Retry-After": "1"},
+        ) from None
+
+
+def require_keyed_instance() -> None:
+    """Refuse page passwords where anyone at all may use the API."""
+    if settings.allow_anonymous and not settings.api_keys:
+        raise HTTPException(
+            400,
+            "page passwords need API_KEYS: on an open instance anyone could remove them",
+        )
+
+
+def page_password_hash(raw: str | None) -> str | None:
+    """Check and hash a password sent by a client; None means none was sent.
+
+    Hashing is slow on purpose, so call this off the event loop.
+    """
+    if raw is None:
+        return None
+    require_keyed_instance()
+    with password_errors():
+        return passwords.hash_password(passwords.clean_password(raw))
+
+
+# Hashing is slow and can queue for a free scrypt slot. It gets its own few threads,
+# so that a burst of password checks can't hold the ones that serve pages.
+_hash_limiter = CapacityLimiter(4)
+
+
+async def _in_hash_thread[*Ts, T](func: Callable[[*Ts], T], *args: *Ts) -> T:
+    return await anyio.to_thread.run_sync(func, *args, limiter=_hash_limiter)
+
+
+async def _hash_if_sent(password: str | None) -> str | None:
+    """page_password_hash for the routes; public uploads don't wait for a thread."""
+    if password is None:
+        return None
+    return await _in_hash_thread(page_password_hash, password)
 
 
 # --------------------------------------------------------------------------- #
@@ -345,45 +459,163 @@ def session(request: Request) -> SessionStatus:
     return SessionStatus(authenticated=session_cookie_valid(request))
 
 
+def _to_page(request: Request, slug: str, status: int) -> Response:
+    """A relative redirect to a page, keeping the query.
+
+    ``slug`` must already be validated.
+    """
+    location = f"/{slug}{page_query(request)}"
+    return Response(
+        status_code=status,
+        headers={"Location": location, "Cache-Control": "no-store"},
+    )
+
+
+def _form_password(raw: bytes) -> str:
+    """The password field of the unlock form, or "" (which never matches)."""
+    try:
+        return parse_qs(raw.decode("utf-8")).get("password", [""])[0]
+    except UnicodeDecodeError:
+        return ""
+
+
+@public_api.post("/unlock/{slug}", include_in_schema=False)
+async def unlock(slug: str, request: Request) -> Response:
+    """Check a page's password and remember a right one in a cookie."""
+    if not is_valid_slug(slug):
+        raise HTTPException(404, "not found")
+    page = await run_in_threadpool(storage.read_page, slug)
+    if page is None:
+        raise HTTPException(404, "not found")
+    stored = page.password_hash
+    # Don't hold the HTML while a slow client sends its body or a check is queued.
+    del page
+    if stored is None:
+        return _to_page(request, slug, 303)
+    raw = await _read_body_capped(request, _LOGIN_MAX_BODY)
+    # Count before checking, so that parallel guesses can't all get in.
+    client = client_key(request)
+    query = page_query(request)
+    if wait := passwords.attempts.attempt(client):
+        message = f"Too many attempts. Try again in {wait} seconds."
+        return unlock_page(slug, 429, message, retry_after=wait, query=query)
+    try:
+        matches = await _in_hash_thread(
+            passwords.verify_password, _form_password(raw), stored
+        )
+    except passwords.PasswordBusy:
+        passwords.attempts.refund(client)
+        message = "The server is busy. Try again in a moment."
+        return unlock_page(slug, 503, message, query=query)
+    if not matches:
+        message = "That password didn't match."
+        return unlock_page(slug, message=message, query=query)
+    passwords.attempts.refund(client)
+    response = _to_page(request, slug, 303)
+    # The hash that was checked: if the password has changed since, this is no use.
+    set_unlock_cookie(response, request, slug, stored)
+    return response
+
+
 # --------------------------------------------------------------------------- #
 # Protected API (auth enforced at the files_api router level)
 # --------------------------------------------------------------------------- #
 @files_api.post("/upload", status_code=201)
 async def upload(request: Request) -> UploadResult:
     """Upload HTML. Slug optional — auto-generated (`html-N`) if omitted."""
-    data, slug = await _extract_upload(request)
+    data, slug, password = await _extract_upload(request)
     if not data:
         raise HTTPException(400, "empty upload")
+    if slug:
+        validate_slug(slug)
+    # One storage call takes both, so the page is never on disk without its password.
+    password_hash = await _hash_if_sent(password)
     try:
         if slug:
-            validate_slug(slug)
             # Storage does blocking disk I/O; run it off the event loop.
-            if not await run_in_threadpool(storage.save_new, slug, data):
+            if not await run_in_threadpool(storage.save_new, slug, data, password_hash):
                 raise HTTPException(409, f"slug '{slug}' already exists")
             final = slug
         else:
-            final = await run_in_threadpool(storage.save_auto, data)
+            final = await run_in_threadpool(storage.save_auto, data, password_hash)
     except storage.StorageFull as exc:
         raise HTTPException(507, str(exc))
     return UploadResult(
-        slug=final, url=_url(request, final), size=len(data), created=True
+        slug=final,
+        url=_url(request, final),
+        size=len(data),
+        created=True,
+        protected=password_hash is not None,
     )
 
 
 @files_api.put("/files/{slug}")
 async def put_file(slug: str, request: Request) -> FileRef:
-    """Create or replace the HTML at an explicit slug (idempotent upsert)."""
+    """Create or replace the HTML at an explicit slug (idempotent upsert).
+
+    Without a password field the page keeps the password it has.
+    """
     validate_slug(slug)
-    data, _ = await _extract_upload(request)
+    data, _, password = await _extract_upload(request)
     if not data:
         raise HTTPException(400, "empty upload")
+    password_hash = await _hash_if_sent(password)
     try:
-        await run_in_threadpool(storage.save_overwrite, slug, data)
+        protected = await run_in_threadpool(
+            storage.save_overwrite, slug, data, password_hash
+        )
     except storage.StorageFull as exc:
         raise HTTPException(507, str(exc))
     # PUT is an idempotent upsert; 200 is correct whether or not it pre-existed
     # (a post-write existence check can't be made atomic, so we don't guess).
-    return FileRef(slug=slug, url=_url(request, slug), size=len(data))
+    return FileRef(
+        slug=slug, url=_url(request, slug), size=len(data), protected=protected
+    )
+
+
+async def _read_new_password(request: Request) -> str:
+    """The password in a JSON ``{"password": ...}`` body.
+
+    Read here rather than declared as a parameter, which FastAPI would buffer in
+    full before checking the API key.
+    """
+    raw = await _read_body_capped(request, _LOGIN_MAX_BODY)
+    try:
+        body = json.loads(raw)
+    except _BAD_JSON:
+        body = None
+    password = body.get("password") if isinstance(body, dict) else None
+    if not isinstance(password, str):
+        raise HTTPException(400, passwords.PASSWORD_RULE)
+    return password
+
+
+async def _change_password(
+    slug: str, request: Request, password_hash: str | None
+) -> PagePassword:
+    if not await run_in_threadpool(storage.set_password, slug, password_hash):
+        raise HTTPException(404, "not found")
+    return PagePassword(
+        slug=slug, url=_url(request, slug), protected=password_hash is not None
+    )
+
+
+@files_api.put("/files/{slug}/password")
+async def put_page_password(slug: str, request: Request) -> PagePassword:
+    """Lock a page or change its password. Body: ``{"password": "..."}``."""
+    validate_slug(slug)
+    require_keyed_instance()
+    password = await _read_new_password(request)
+    password_hash = await _hash_if_sent(password)
+    return await _change_password(slug, request, password_hash)
+
+
+@files_api.delete("/files/{slug}/password")
+async def delete_page_password(slug: str, request: Request) -> PagePassword:
+    """Make a page public again."""
+    validate_slug(slug)
+    require_keyed_instance()
+    return await _change_password(slug, request, None)
 
 
 @files_api.get("/files")
@@ -404,7 +636,11 @@ def _file_list(base: str, limit: int, offset: int) -> FileList:
         limit=limit,
         files=[
             FileEntry(
-                slug=f.slug, url=f"{base}/{f.slug}", size=f.size, modified=f.modified
+                slug=f.slug,
+                url=f"{base}/{f.slug}",
+                size=f.size,
+                modified=f.modified,
+                protected=f.protected,
             )
             for f in page
         ],
@@ -492,7 +728,7 @@ async def upload_trace(request: Request) -> TraceInfo:
     data = await _read_body_capped(request)
     try:
         parsed = TraceUpload.model_validate_json(data)
-    except ValidationError as exc:
+    except PydanticValidationError as exc:
         error = exc.errors(include_input=False, include_url=False)[0]
         where = ".".join(str(part) for part in error["loc"]) or "body"
         raise HTTPException(422, f"invalid trace: {where}: {error['msg']}")
@@ -564,20 +800,44 @@ mcp = app.mcp(
     auth=_mcp_auth(),
     instructions=(
         "Publish single, self-contained HTML pages at public URLs. Anyone with the "
-        "URL can open a page, so never publish secrets or private data. After "
-        "publishing, give the user the returned url. Also read the traces of the "
-        "agent sessions behind a pull request (list_traces, then get_trace), to "
-        "see why the code was written the way it was."
+        "URL can open a page unless it has a password, so never publish secrets or "
+        "private data. After publishing, give the user the returned url. Also read "
+        "the traces of the agent sessions behind a pull request (list_traces, then "
+        "get_trace), to see why the code was written the way it was."
     ),
     # Keeps READ_KEYS to the trace tools. FastAPI dependencies don't reach tools.
     middleware=[AuthMiddleware(auth=tool_allowed)],
 )
 
+
+class _HideArguments(Middleware):
+    """FastMCP's argument errors quote what was sent, which may be a password."""
+
+    async def on_call_tool(
+        self, context: MiddlewareContext, call_next: CallNext
+    ) -> Any:  # noqa: ANN401
+        try:
+            return await call_next(context)
+        except ValidationError as exc:
+            cause = exc.__cause__
+            details = (
+                cause.errors(include_input=False, include_url=False)
+                if isinstance(cause, PydanticValidationError)
+                else []
+            )
+            reasons = "; ".join(
+                f"{'.'.join(map(str, d['loc']))}: {d['msg']}" for d in details
+            )
+            raise ToolError(f"invalid arguments: {reasons}") from None
+
+
+mcp.add_middleware(_HideArguments())
+
 SlugArg = Annotated[str, Field(description="The page's URL name, e.g. 'q3-report'.")]
 
 # get_page puts the whole page into the model's context, so it stops far below the
 # upload limit: claude.ai takes about 150,000 characters from a tool, and UTF-8 never
-# has more characters than bytes. Larger pages are public: the error gives the URL.
+# has more characters than bytes. For larger pages, the error gives the URL.
 _MCP_MAX_READ = 150_000
 
 
@@ -592,21 +852,33 @@ def _tool_errors() -> Iterator[None]:
         raise ToolError(str(exc)) from exc
 
 
-def _publish(data: bytes, slug: str | None, overwrite: bool) -> FileRef:
+def _publish(
+    data: bytes, slug: str | None, overwrite: bool, password: str | None = None
+) -> FileRef:
     """Save a page for a tool call; call it inside ``_tool_errors``."""
     if not data:
         raise ToolError("empty upload")
     if len(data) > settings.max_upload_bytes:
         raise ToolError(f"payload too large (limit {settings.max_upload_bytes} bytes)")
+    if slug:
+        validate_slug(slug)
+    # One storage call takes both, so the page is never on disk without it.
+    password_hash = page_password_hash(password)
+    protected = password_hash is not None
     if not slug:
-        slug = storage.save_auto(data)
+        slug = storage.save_auto(data, password_hash)
     elif overwrite:
-        storage.save_overwrite(validate_slug(slug), data)
-    elif not storage.save_new(validate_slug(slug), data):
+        protected = storage.save_overwrite(slug, data, password_hash)
+    elif not storage.save_new(slug, data, password_hash):
         raise ToolError(
             f"slug '{slug}' already exists; set overwrite to replace that page"
         )
-    return FileRef(slug=slug, url=_url(get_http_request(), slug), size=len(data))
+    return FileRef(
+        slug=slug,
+        url=_url(get_http_request(), slug),
+        size=len(data),
+        protected=protected,
+    )
 
 
 OverwriteArg = Annotated[
@@ -635,10 +907,19 @@ def publish_page(
         ),
     ] = None,
     overwrite: OverwriteArg = False,
+    password: Annotated[
+        str | None,
+        Field(
+            description="Password needed to open the page, 8 to 256 characters. Omit "
+            "it to leave an existing password in place. It stays in this "
+            "conversation's history, so don't reuse a personal one. Check "
+            "`protected` in the reply."
+        ),
+    ] = None,
 ) -> FileRef:
-    """Publish an HTML page and return its public URL."""
+    """Publish an HTML page and return its URL."""
     with _tool_errors():
-        return _publish(html.encode("utf-8"), slug, overwrite)
+        return _publish(html.encode("utf-8"), slug, overwrite, password)
 
 
 @mcp.tool(annotations={"destructiveHint": True, "openWorldHint": True})
@@ -696,15 +977,21 @@ def get_page(slug: SlugArg) -> str:
     Pages over 150,000 bytes are refused; download those from their URL instead.
     """
     with _tool_errors():
-        data = storage.read(validate_slug(slug))
-    if data is None:
-        raise ToolError("not found")
-    if len(data) > _MCP_MAX_READ:
+        page = storage.read_page(validate_slug(slug))
+        if page is None:
+            raise ToolError("not found")
+        locked = page.password_hash is not None
+        # Where anyone may call the tools, reading here would skip the password.
+        if locked:
+            require_keyed_instance()
+    size = len(page.html)
+    if size > _MCP_MAX_READ:
+        key_hint = " with the API key in an X-API-Key header" if locked else ""
         raise ToolError(
-            f"page too large to return ({len(data)} bytes, limit {_MCP_MAX_READ}); "
-            f"download it from {_url(get_http_request(), slug)}"
+            f"page too large to return ({size} bytes, limit {_MCP_MAX_READ}); "
+            f"download it from {_url(get_http_request(), slug)}{key_hint}"
         )
-    return data.decode("utf-8", "replace")
+    return page.html.decode("utf-8", "replace")
 
 
 @mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
@@ -773,7 +1060,7 @@ def get_trace(
 # never shadows the routes above. (RESERVED_SLUGS is a second line of defense.)
 # --------------------------------------------------------------------------- #
 @app.get("/{name}", include_in_schema=False)
-def serve(name: str) -> Response:
+def serve(name: str, request: Request) -> Response:
     # Both /html-1 and /html-1.html resolve to the same page (.html is canonical
     # on disk; the bare slug is the canonical URL returned by uploads).
     slug = name[:-5] if name.endswith(".html") else name
@@ -781,9 +1068,19 @@ def serve(name: str) -> Response:
         raise HTTPException(404, "not found")
     # Eager read (file is <= MAX_UPLOAD_BYTES): avoids a lazy-open window where a
     # concurrent DELETE would turn the streamed response into a 500 instead of 404.
-    data = storage.read(slug)
-    if data is None:
+    page = storage.read_page(slug)
+    if page is None:
         raise HTTPException(404, "not found")
+    headers = _serve_headers()
+    if page.password_hash is not None:
+        # An API key header opens any page; anonymous mode and sessions don't.
+        if not header_key_ok(request):
+            # The unlock cookie belongs to /{slug}, so ask for the page there.
+            if name != slug:
+                return _to_page(request, slug, 307)
+            if not is_unlocked(request, slug, page.password_hash):
+                return unlock_page(slug, query=page_query(request))
+        headers["Cache-Control"] = "private, no-store"
     return Response(
-        content=data, media_type="text/html; charset=utf-8", headers=_serve_headers()
+        content=page.html, media_type="text/html; charset=utf-8", headers=headers
     )

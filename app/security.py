@@ -97,7 +97,7 @@ def _header_key(request: Request) -> str:
     )
 
 
-def _header_key_ok(request: Request) -> bool:
+def header_key_ok(request: Request) -> bool:
     return validate_api_key(_header_key(request))
 
 
@@ -213,7 +213,7 @@ def require_auth(
     """
     if settings.allow_anonymous and not settings.api_keys:
         return
-    if _header_key_ok(request) or _session_ok(request):
+    if header_key_ok(request) or _session_ok(request):
         return
     raise _unauthorized()
 
@@ -234,7 +234,7 @@ def require_key(
     _key: Annotated[str | None, Security(api_key_scheme)] = None,
 ) -> None:
     """Allow a request only with a full-access API key."""
-    if not _header_key_ok(request):
+    if not header_key_ok(request):
         raise _unauthorized()
 
 
@@ -243,5 +243,5 @@ def require_trace_reader(
     _key: Annotated[str | None, Security(api_key_scheme)] = None,
 ) -> None:
     """Allow a request with a full-access key or a read-only one."""
-    if not (_header_key_ok(request) or validate_read_key(_header_key(request))):
+    if not (header_key_ok(request) or validate_read_key(_header_key(request))):
         raise _unauthorized()
