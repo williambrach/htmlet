@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>__TITLE__</title>
+<meta property="og:title" content="__TITLE__">
+<style>
+:root{color-scheme:light dark;--hd:__ACCENT__;
+--bg:light-dark(#fff,#150f10);--ink:light-dark(#1f1516,#f4eded);--mut:light-dark(#6e6061,#b5a7a8);
+--line:light-dark(#ece2e2,#382c2d);--card:light-dark(#fbf7f6,#1f1718);
+--warn:light-dark(#b93a0a,#ff8a4c);--good:light-dark(#0b766d,#3fd1bf);--onc:light-dark(#fff,#150f10);
+--g0:light-dark(#2563eb,#7aa5ff);--g1:light-dark(#b85205,#ffa24d);--g2:light-dark(#8b2fd6,#c08cff);--g3:light-dark(#0b766d,#3fd1bf);
+--g4:light-dark(#c2185b,#ff8ab8);--g5:light-dark(#4d7c0f,#a9d95f);--g6:light-dark(#7c4a21,#dba877);--g7:light-dark(#475569,#a9b6c9)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:140px}
+h1,h2,h3,p{margin:0}
+h1,h2{line-height:1.1;font-weight:800;letter-spacing:-.01em}
+h2{font-size:23px}
+.w{max-width:760px;margin:0 auto;padding:0 16px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--g0);outline-offset:2px}
+input{padding:9px 12px;width:110px;font-weight:600;font-size:17px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg)}
+[hidden]{display:none!important}
+
+.top{background:var(--hd);color:#fff;padding:28px 0 26px}
+.top h1{font-size:clamp(30px,8vw,46px)}
+.top p,.big span{font-size:15px;opacity:.85}
+.top p{margin-top:6px}
+.big{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-top:18px}
+.big strong{font-weight:800;font-size:clamp(40px,12vw,60px);line-height:1}
+#stale{margin-top:16px;padding:10px 14px;border-radius:12px;font-weight:600;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
+.hint{color:var(--mut);font-size:14px;margin:16px 0 0}
+
+.oh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:22px 0 10px}
+.oh .num{font-weight:700;color:var(--mut)}
+.fee{color:var(--mut);font-size:14px;margin:-6px 0 10px}
+.it{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px}
+.hd{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:17px;font-weight:700}
+.mt{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;color:var(--mut);font-size:14px;margin:2px 0 10px}
+.mt span:empty{display:none}
+.bd{font-size:12.5px;font-weight:600;padding:2px 8px;border-radius:99px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
+.bd.ok{background:color-mix(in srgb,var(--good) 15%,transparent);color:var(--good)}
+.pi{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px;font-weight:600}
+.gs{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.st{display:flex;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);overflow:hidden}
+.st.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 13%,var(--bg))}
+.st button{border:0;background:none}
+.st button:focus-visible{outline-offset:-3px}
+.add{flex:1;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:46px;padding:0 10px;text-align:left;font-weight:600;font-size:14.5px}
+.add span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.add output{flex:none;min-width:24px;height:24px;padding:0 6px;border-radius:99px;display:grid;place-items:center;font-size:13px;font-weight:700;color:var(--onc);background:var(--c)}
+.add output:empty{background:none;border:1.5px dashed var(--line)}
+.st .sub{flex:none;width:44px;border-left:1.5px solid var(--line);font-size:22px;line-height:1}
+.st.on .sub{border-color:color-mix(in srgb,var(--c) 35%,transparent)}
+.sub:disabled{opacity:.3;cursor:default}
+.qk button{border:0;background:none;color:var(--mut);font-size:13.5px;font-weight:600;padding:8px 6px;min-height:40px;margin-top:6px;text-decoration:underline;text-underline-offset:3px}
+
+section{padding:18px 0 0}
+.tb{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.tb label{display:flex;align-items:center;gap:8px;font-weight:600}
+.seg{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;background:none;padding:0 14px;min-height:46px;font-weight:600;font-size:14.5px}
+.seg button[aria-pressed=true]{background:var(--hd);color:#fff}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;margin-top:12px}
+.cd{border:1px solid var(--line);border-top:5px solid var(--c);border-radius:14px;padding:14px;background:var(--card)}
+.cd h3{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:18px}
+.cd h3 .num{font-size:26px;color:var(--c)}
+.cd ul{list-style:none;margin:8px 0 0;padding:0;font-size:14.5px}
+.cd li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line)}
+.cd small,.cd .e{color:var(--mut)}
+.cd .e{font-size:14px;margin-top:8px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.acts button{min-height:48px;padding:0 18px;border-radius:12px;font-weight:700;border:1.5px solid var(--line);background:var(--bg)}
+.acts .pri{background:var(--hd);color:#fff;border-color:var(--hd)}
+.pt{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.pt small,.pt span,.pt b{display:block}
+.pt small{font-size:14px;color:var(--mut)}
+.pt b{font-size:17px;font-variant-numeric:tabular-nums}
+.pt button{min-height:46px;padding:0 16px;border-radius:12px;font-weight:700;border:1.5px solid var(--line);background:var(--bg)}
+#txt{width:100%;min-height:200px;font:14px/1.45 system-ui,sans-serif;padding:12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+
+.bar{position:fixed;inset:auto 0 0;z-index:5;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-top:1px solid var(--line);padding:8px 0 calc(10px + env(safe-area-inset-bottom))}
+#un{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--warn)}
+#un.ok{color:var(--good)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(var(--tw),1fr));gap:6px}
+.t{border-left:4px solid var(--c);padding-left:7px;line-height:1.35}
+.t small{display:block;font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t b{font-size:15px}
+</style>
+</head>
+<body>
+<header class="top"><div class="w">
+  <h1 id="title"></h1><p id="subtitle"></p>
+  <div class="big"><strong class="num" id="tot"></strong><span id="sub"></span></div>
+</div></header>
+
+<main class="w">
+  <p id="stale" role="status" hidden></p>
+  <p class="hint" data-t="hint"></p>
+  <div id="list"></div>
+
+  <section id="tipbox" hidden>
+    <h2 data-t="tip"></h2>
+    <div class="tb">
+      <label><span data-t="amount"></span><input id="tip" type="text" inputmode="decimal" autocomplete="off"></label>
+      <div class="seg" role="group"><button data-m="use" data-t="byUse"></button><button data-m="eq" data-t="equally"></button></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-t="who"></h2>
+    <div class="cards" id="cards"></div>
+    <div class="pt" id="payto" hidden>
+      <div><small data-t="payTo"></small><span id="payee"></span><b id="iban"></b></div>
+      <button id="copyiban" data-t="copyIban"></button>
+    </div>
+    <div class="acts"><button id="link" class="pri" data-t="copyLink"></button><button id="msg" data-t="copyMsg"></button><button id="reset" data-t="reset"></button></div>
+    <textarea id="txt" hidden readonly></textarea>
+  </section>
+</main>
+
+<nav class="bar"><div class="w"><p id="un" role="status"></p><div class="row" id="row"></div></div></nav>
+
+<script type="application/json" id="data">__DATA__</script>
+<script>
+// Money is in integer cents throughout. The split lives in the URL fragment:
+// htmlet serves pages in a sandboxed origin, where localStorage throws, and a
+// fragment is also what makes "share the link" share the split itself.
+const $ = id => document.getElementById(id);
+const D = JSON.parse($('data').textContent);
+const T = {
+  sk: {hint: 'Ťukni na meno = +1 kus (alebo diel), tlačidlo − uberie. Keď vec zdieľa viac ľudí, cena sa rozdelí podľa dielov. Rozdelenie sa ukladá do odkazu na stránku.',
+    tip: 'Prepitné', amount: 'Suma', byUse: 'Podľa spotreby', equally: 'Rovnako na osobu', who: 'Kto koľko platí',
+    copyLink: 'Kopírovať odkaz', copyMsg: 'Kopírovať do správy', reset: 'Vymazať všetko', sure: 'Ťukni znova na potvrdenie',
+    payTo: 'Kam poslať peniaze', copyIban: 'Kopírovať IBAN',
+    copied: 'Skopírované ✓', manual: 'Označ text nižšie a skopíruj', none: 'nepridelené', given: 'pridelené', pcs: 'ks', whole: 'celé',
+    shared: n => `delené na ${n} ${n < 5 ? 'diely' : 'dielov'}`, even: 'delené rovnako', all: 'Všetci rovnako', clear: 'Vymazať', left: 'Nepridelené',
+    done: 'Všetko pridelené ✓', empty: 'Zatiaľ nič.', fees: 'Poplatky a zľavy', feeNote: 'rozpočíta sa podľa objednaného',
+    bill: 'účet', total: 'spolu', each: 'Cena za kus', add: 'pridať', remove: 'ubrať',
+    stale: 'Tento odkaz patrí k inej verzii účtu, rozdelenie začína odznova.'},
+  en: {hint: 'Tap a name for +1 piece (or share), − takes one back. When several people share an item, its price splits by shares. The split is saved in this page’s link.',
+    tip: 'Tip', amount: 'Amount', byUse: 'By what they had', equally: 'Equally', who: 'Who pays what',
+    copyLink: 'Copy link', copyMsg: 'Copy as message', reset: 'Clear all', sure: 'Tap again to confirm',
+    payTo: 'Where to send the money', copyIban: 'Copy IBAN',
+    copied: 'Copied ✓', manual: 'Select the text below and copy it', none: 'unassigned', given: 'assigned', pcs: 'pcs', whole: 'all',
+    shared: n => `split into ${n} shares`, even: 'split equally', all: 'Everyone equally', clear: 'Clear', left: 'Unassigned',
+    done: 'Everything assigned ✓', empty: 'Nothing yet.', fees: 'Fees and discounts', feeNote: 'spread by what each person ordered',
+    bill: 'bill', total: 'total', each: 'Price each', add: 'add', remove: 'remove',
+    stale: 'This link belongs to a different version of the bill, so the split starts over.'},
+}[D.lang];
+
+const P = D.people, O = D.orders;
+const IT = O.flatMap((o, oi) => o.items.map(it => ({...it, o: oi, u: it.unit ? 1 : it.qty})));
+const fmt = new Intl.NumberFormat(D.lang, {style: 'currency', currency: D.currency, currencyDisplay: 'narrowSymbol'});
+const qfmt = new Intl.NumberFormat(D.lang, {maximumFractionDigits: 3});
+const eur = c => fmt.format(Math.round(c) / 100);
+const add = a => a.reduce((x, y) => x + y, 0);
+const zeros = () => P.map(() => 0);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const cents = s => { const v = parseFloat(s.replace(',', '.')); return v >= 0 && v < 1e7 ? Math.round(v * 100) : 0; };
+const plain = c => { const s = (c / 100).toFixed(2).replace(/\.00$/, ''); return D.lang === 'sk' ? s.replace('.', ',') : s; };
+
+// --- state <-> URL fragment: r=<receipt rev>&a=<item rows>&t=<tip>&m=<mode>&p=<item:price>
+const fresh = () => ({a: IT.map(it => it.split.slice()), t: D.tip ? D.tip.amount : 0, m: D.tip ? D.tip.mode : 'use', p: {}});
+let S = fresh();
+
+function encode() {
+  let s = `r=${D.rev}&a=${S.a.map(r => r.join('.').replace(/(\.0)+$/, '')).join('-')}`;
+  if (D.tip) s += `&t=${S.t}&m=${S.m}`;
+  const p = Object.entries(S.p).map(([i, c]) => `${i}:${c}`).join('.');
+  return p ? `${s}&p=${p}` : s;
+}
+function decode(str) {
+  const q = new URLSearchParams(str), int = (x, max) => /^\d+$/.test(x) && +x <= max;
+  const rows = (q.get('a') || '').split('-').map(r => r.split('.'));
+  if (q.get('r') !== D.rev || rows.length !== IT.length) return null;
+  if (!rows.every(r => r.length <= P.length && r.every(x => int(x, 99)))) return null;
+  const s = fresh();
+  s.a = rows.map(r => P.map((_, g) => +(r[g] || 0)));
+  // A link that is wrong anywhere is refused whole, never half applied.
+  if (q.has('t') || q.has('m')) {
+    if (!int(q.get('t'), 1e9) || !['use', 'eq'].includes(q.get('m'))) return null;
+    if (D.tip) { s.t = +q.get('t'); s.m = q.get('m'); }
+  }
+  for (const e of q.has('p') ? q.get('p').split('.') : []) {
+    const [i, c, extra] = e.split(':');
+    if (extra !== undefined || !int(i, IT.length - 1) || !int(c, 1e9) || !IT[+i].editable) return null;
+    s.p[+i] = +c;
+  }
+  return s;
+}
+function save() {
+  try { history.replaceState(null, '', '#' + encode()); } catch { location.replace('#' + encode()); }
+  $('stale').hidden = true;
+}
+function load() {
+  const h = location.hash.slice(1), got = h ? decode(h) : null;
+  S = got || (D.state && decode(D.state)) || fresh();
+  $('stale').hidden = !h || !!got;
+}
+
+// --- the maths
+const cost = i => IT[i].editable && S.p[i] != null ? Math.round(IT[i].qty * S.p[i]) : IT[i].total;
+// Largest remainder: whole cents that add up to `total` exactly.
+function round(exact, total) {
+  const out = exact.map(v => Math.floor(v + 1e-6));
+  const order = exact.map((v, k) => [v - out[k], k]).sort((x, y) => y[0] - x[0]);
+  for (let k = 0, r = total - add(out); k < r; k++) out[order[k % order.length][1]]++;
+  return out;
+}
+function calc() {
+  const had = zeros(), fee = zeros(), lines = P.map(() => []);
+  let left = 0, target = 0;
+  O.forEach((o, oi) => {
+    const here = zeros(), F = add(o.fees.map(f => f.amount));
+    let sum = 0;
+    IT.forEach((it, i) => {
+      if (it.o !== oi) return;
+      const c = cost(i), n = add(S.a[i]);
+      sum += c;
+      if (!n) { left += c; return; }
+      const per = c / Math.max(n, it.u);          // one piece, or one share once shares outnumber pieces
+      left += per * Math.max(0, it.u - n);
+      S.a[i].forEach((k, g) => {
+        if (!k) return;
+        here[g] += k * per;
+        const many = n > it.u || it.unit;
+        lines[g].push([it.name, many ? (k === n ? T.whole : `${k}/${n}`) : it.u > 1 ? `${k}×` : '', k * per]);
+      });
+    });
+    target += sum + F;
+    here.forEach((v, g) => { had[g] += v; if (sum) fee[g] += F * v / sum; });
+    left += sum ? F * (sum - add(here)) / sum : F;
+  });
+  const base = add(had), tip = S.m === 'eq' ? P.map(() => S.t / P.length) : had.map(v => base ? S.t * v / base : 0);
+  if (S.m !== 'eq' && !base) left += S.t;
+  target += S.t;
+  const pay = round([...had.map((v, g) => v + fee[g] + tip[g]), left], target);
+  // Each person's own lines must add up to what they pay, too.
+  P.forEach((_, g) => {
+    const cents = round([fee[g], tip[g], ...lines[g].map(l => l[2])], pay[g]);
+    [fee[g], tip[g]] = cents;
+    lines[g].forEach((l, k) => { l[2] = cents[k + 2]; });
+  });
+  return {pay, lines, fee, tip, target, left: pay[P.length]};
+}
+
+// --- rendering
+function card(i) {
+  const it = IT[i], row = S.a[i], n = add(row), price = S.p[i] ?? it.price;
+  const badge = !n ? T.none : n > it.u ? (row.every(k => k === row[0]) ? T.even : T.shared(n)) : it.u > 1 ? `${T.given} ${n}/${it.u} ${T.pcs}` : `${T.given} ✓`;
+  const qty = it.unit ? `${qfmt.format(it.qty)} ${it.unit} × ${eur(price)}/${it.unit}` : it.qty > 1 ? `${it.qty} × ${eur(price)}` : '';
+  return `<article class="it" id="c${i}"><div class="hd"><span>${esc(it.name)}</span><span class="num">${eur(cost(i))}</span></div>
+<div class="mt"><span>${esc([qty, it.note].filter(Boolean).join(' · '))}</span><span class="bd${n >= it.u ? ' ok' : ''}">${badge}</span></div>
+${it.editable ? `<label class="pi">${T.each}<input data-p="${i}" type="text" inputmode="decimal" autocomplete="off" value="${plain(price)}"></label>` : ''}
+<div class="gs">${P.map((g, k) => `<div class="st${row[k] ? ' on' : ''}" style="--c:var(--g${k})"><button class="add" data-i="${i}" data-g="${k}" data-d="1" aria-label="${esc(g)}: ${T.add}"><span>${esc(g)}</span><output>${row[k] || ''}</output></button><button class="sub" data-i="${i}" data-g="${k}" data-d="-1" aria-label="${esc(g)}: ${T.remove}"${row[k] ? '' : ' disabled'}>−</button></div>`).join('')}</div>
+<div class="qk"><button data-all="${i}">${T.all}</button>${n ? `<button data-clr="${i}">${T.clear}</button>` : ''}</div></article>`;
+}
+const orderTotal = oi => add(IT.map((it, i) => it.o === oi ? cost(i) : 0)) + add(O[oi].fees.map(f => f.amount));
+function list() {
+  $('list').innerHTML = O.map((o, oi) => `<div class="oh"><h2>${esc(o.name)}</h2><span class="num" id="o${oi}"></span></div>
+${o.fees.length ? `<p class="fee">${o.fees.map(f => `${esc(f.name)} ${eur(f.amount)}`).join(', ')} · ${T.feeNote}</p>` : ''}
+${IT.map((it, i) => it.o === oi ? card(i) : '').join('')}`).join('');
+  $('tip').value = plain(S.t);
+}
+function totals() {
+  const {pay, lines, fee, tip, target, left} = calc();
+  $('tot').textContent = eur(target);
+  $('sub').textContent = S.t ? `${eur(target - S.t)} ${T.bill} + ${eur(S.t)} ${T.tip.toLowerCase()}` : '';
+  O.forEach((o, oi) => { $('o' + oi).textContent = eur(orderTotal(oi)); });
+  $('un').textContent = left ? `${T.left}: ${eur(left)}` : T.done;
+  $('un').className = left ? '' : 'ok';
+  $('row').innerHTML = P.map((g, k) => `<div class="t" style="--c:var(--g${k})"><small>${esc(g)}</small><b class="num">${eur(pay[k])}</b></div>`).join('');
+  $('row').style.setProperty('--tw', Math.max(...pay.slice(0, -1).map(c => eur(c).length)) * 8 + 11 + 'px');
+  const li = (n, l, v) => `<li><span>${esc(n)}${l ? ` <small>${l}</small>` : ''}</span><span class="num">${eur(v)}</span></li>`;
+  $('cards').innerHTML = P.map((g, k) => {
+    const rows = lines[k].map(x => li(...x));
+    if (Math.round(fee[k])) rows.push(li(T.fees, '', fee[k]));
+    if (Math.round(tip[k])) rows.push(li(T.tip, '', tip[k]));
+    return `<div class="cd" style="--c:var(--g${k})"><h3><span>${esc(g)}</span><span class="num">${eur(pay[k])}</span></h3>${rows.length ? `<ul>${rows.join('')}</ul>` : `<p class="e">${T.empty}</p>`}</div>`;
+  }).join('');
+  document.querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === S.m)));
+}
+const link = () => location.href.split('#')[0] + '#' + encode();
+function message() {
+  const {pay, lines, fee, tip, target, left} = calc();
+  let t = `${D.title} – ${T.total} ${eur(target)}\n`;
+  P.forEach((g, k) => {
+    t += `\n${g}: ${eur(pay[k])}\n`;
+    lines[k].forEach(([n, l, v]) => { t += `  • ${n}${l ? ' ' + l : ''} – ${eur(v)}\n`; });
+    if (Math.round(fee[k])) t += `  • ${T.fees} – ${eur(fee[k])}\n`;
+    if (Math.round(tip[k])) t += `  • ${T.tip} – ${eur(tip[k])}\n`;
+  });
+  if (left) t += `\n${T.left}: ${eur(left)}\n`;
+  if (D.pay_to) t += `\n${T.payTo}: ${[D.pay_to.name, D.pay_to.iban].filter(Boolean).join(', ')}\n`;
+  return `${t}\n${link()}`;
+}
+
+// --- events
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset, i = +(d.all ?? d.clr ?? d.i), u = IT[i].u;
+  // "Everyone equally" must cover every piece: 10 beers for 4 people is 3 shares each, not 4 of 10.
+  if (d.all != null) S.a[i] = P.map(() => Math.max(1, Math.ceil(u / P.length)));
+  else if (d.clr != null) S.a[i] = zeros();
+  else S.a[i][d.g] = Math.min(99, Math.max(0, S.a[i][d.g] + +d.d));
+  $('c' + i).outerHTML = card(i);
+  const same = d.g != null ? `[data-g="${d.g}"][data-d="${d.d}"]:not(:disabled)` : '[data-all]';
+  ($('c' + i).querySelector(same) || $('c' + i).querySelector(`[data-g="${d.g}"]`)).focus({preventScroll: true});
+  totals(); save();
+});
+$('list').addEventListener('input', e => {
+  const i = e.target.dataset.p;
+  if (i == null) return;
+  S.p[i] = cents(e.target.value);
+  const box = document.createElement('div');
+  box.innerHTML = card(+i);
+  for (const s of ['.hd', '.mt']) $('c' + i).querySelector(s).replaceWith(box.querySelector(s));
+  totals(); save();
+});
+$('tip').addEventListener('input', e => { S.t = cents(e.target.value); totals(); save(); });
+document.querySelector('.seg').addEventListener('click', e => {
+  const b = e.target.closest('[data-m]');
+  if (b) { S.m = b.dataset.m; totals(); save(); }
+});
+async function copy(text, b) {
+  const label = T[b.dataset.t], x = $('txt');
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch {
+    x.hidden = false; x.value = text; x.focus(); x.select();
+    ok = document.execCommand('copy');
+  }
+  x.hidden = ok;
+  b.textContent = ok ? T.copied : T.manual;
+  setTimeout(() => { b.textContent = label; }, ok ? 1800 : 6000);
+}
+$('link').addEventListener('click', e => copy(link(), e.currentTarget));
+$('copyiban').addEventListener('click', e => copy(D.pay_to.iban, e.currentTarget));
+$('msg').addEventListener('click', e => copy(message(), e.currentTarget));
+let arm = 0;
+$('reset').addEventListener('click', e => {
+  const b = e.currentTarget, off = () => { clearTimeout(arm); arm = 0; b.textContent = T.reset; };
+  if (!arm) { arm = setTimeout(off, 3000); b.textContent = T.sure; return; }
+  off(); S = fresh(); S.a = S.a.map(zeros); list(); totals(); save();
+});
+addEventListener('hashchange', () => { load(); list(); totals(); });
+
+document.querySelectorAll('[data-t]').forEach(el => { el.textContent = T[el.dataset.t]; });
+$('title').textContent = D.title;
+$('subtitle').textContent = D.subtitle;
+$('stale').textContent = T.stale;
+$('tipbox').hidden = !D.tip;
+if (D.pay_to) {
+  $('payto').hidden = false;
+  $('payee').textContent = D.pay_to.name;
+  $('iban').textContent = D.pay_to.iban.replace(/.{4}(?=.)/g, '$& ');
+}
+new ResizeObserver(() => { document.body.style.paddingBottom = document.querySelector('.bar').offsetHeight + 20 + 'px'; }).observe(document.querySelector('.bar'));
+load(); list(); totals();
+</script>
+</body>
+</html>

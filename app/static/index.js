@@ -7,7 +7,7 @@
         promptsView = $("promptsView"), promptList = $("promptList"),
         form = $("form"), drop = $("drop"), fileInput = $("file"),
         dzEmpty = $("dzEmpty"), dzFile = $("dzFile"), dzName = $("dzName"), dzSize = $("dzSize"), dzClear = $("dzClear"),
-        slug = $("slug"), statusEl = $("status"),
+        slug = $("slug"), password = $("password"), statusEl = $("status"),
         result = $("result"), link = $("resultLink"), openLink = $("openLink"),
         pagesEl = $("pages"), refresh = $("refresh"), rep = $("rep"),
         foldersEl = $("folders"), folderForm = $("folderForm"), folderSlug = $("folderSlug");
@@ -26,6 +26,8 @@
   function setLoginStatus(m, isErr) { loginStatus.textContent = m || ""; loginStatus.classList.toggle("err", !!isErr); }
 
   function friendly(st, data, ctx) {
+    // A 400 can be about the password rather than the slug: show the server's words.
+    if (st === 400 && data && String(data.detail).includes("password")) return "Error: " + data.detail;
     const m = {
       400: "Check the slug — letters, numbers, - and _ only.",
       401: "Session expired — sign in again.",
@@ -62,6 +64,7 @@
   function showLogin() {
     authed = false;
     setStatus(""); result.hidden = true;
+    password.value = ""; closeEditor();
     applyView();
     if (activeTab === "publish") loginKey.focus();
   }
@@ -137,13 +140,14 @@
     const fd = new FormData();
     fd.append("file", selectedFile, selectedFile.name);
     if (slug.value.trim()) fd.append("slug", slug.value.trim());
+    if (password.value) fd.append("password", password.value);
     try {
       const res = await api("/api/upload", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) return onAuthLost();
       if (!res.ok) { setStatus(friendly(res.status, data, "Upload"), true); return; }
       setStatus("Published."); showResult(data.url);
-      setFile(null); slug.value = "";
+      setFile(null); slug.value = ""; password.value = "";
       loadPages();
     } catch (_) { setStatus("Network error — is the server reachable?", true); }
     finally { $("submit").disabled = false; }
@@ -201,13 +205,66 @@
     folders.forEach((folder) => select.add(new Option(folder.slug, folder.slug)));
     select.value = current ? current.slug : "";
     select.addEventListener("change", () => setPageFolder(item.slug, current ? current.slug : "", select.value));
+    const pb = document.createElement("button"); pb.type = "button"; pb.className = "mini"; pb.textContent = "Password";
+    pb.addEventListener("click", () => toggleEditor(item, row));
     const rb = document.createElement("button"); rb.type = "button"; rb.className = "mini"; rb.textContent = "Replace";
     rb.addEventListener("click", () => { repSlug = item.slug; rep.value = ""; rep.click(); });
     const db = document.createElement("button"); db.type = "button"; db.className = "mini danger"; db.textContent = "Delete";
     db.addEventListener("click", () => delPage(item.slug, row));
-    acts.append(select, rb, db);
-    row.append(dot, a, size, acts);
+    acts.append(select, rb, pb, db);
+    row.append(dot, a);
+    if (item.protected) {
+      const tag = document.createElement("span"); tag.className = "ptag"; tag.textContent = "password";
+      row.append(tag);
+    }
+    row.append(size, acts);
     return row;
+  }
+
+  // One password editor at a time, as its own line under the page's row.
+  function closeEditor() {
+    const open = pagesEl.querySelector(".pedit");
+    if (open) open.remove();
+  }
+  function toggleEditor(item, row) {
+    const wasOpen = row.nextElementSibling && row.nextElementSibling.classList.contains("pedit");
+    closeEditor();
+    if (wasOpen) return;
+    const ed = document.createElement("form"); ed.className = "pedit";
+    const input = document.createElement("input"); input.type = "password"; input.className = "keyinput";
+    input.autocomplete = "new-password"; input.minLength = 8; input.required = true;
+    input.placeholder = "new password"; input.setAttribute("aria-label", "New password for " + item.slug);
+    const save = document.createElement("button"); save.type = "submit"; save.className = "mini"; save.textContent = "Save";
+    ed.append(input, save);
+    ed.addEventListener("submit", (e) => { e.preventDefault(); sendPassword(item.slug, ed, input.value); });
+    if (item.protected) {
+      const rm = document.createElement("button"); rm.type = "button"; rm.className = "mini danger"; rm.textContent = "Remove";
+      rm.addEventListener("click", () => {
+        if (confirm('Remove the password from "' + item.slug + '"? The page becomes public.')) sendPassword(item.slug, ed, null);
+      });
+      ed.append(rm);
+    }
+    row.after(ed);
+    input.focus();
+  }
+
+  // A null password removes the one the page has.
+  async function sendPassword(s, ed, value) {
+    const buttons = ed.querySelectorAll("button");
+    buttons.forEach((b) => { b.disabled = true; });
+    setStatus("Updating " + s + "…");
+    const opts = value === null
+      ? { method: "DELETE" }
+      : { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: value }) };
+    try {
+      const res = await api("/api/files/" + encodeURIComponent(s) + "/password", opts);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) return onAuthLost();
+      if (!res.ok) { setStatus(friendly(res.status, data, "Password change"), true); return; }
+      setStatus(value === null ? "Password removed from " + s + "." : "Password set for " + s + ".");
+      loadPages();
+    } catch (_) { setStatus("Network error.", true); }
+    finally { buttons.forEach((b) => { b.disabled = false; }); }
   }
 
   async function loadPages() {

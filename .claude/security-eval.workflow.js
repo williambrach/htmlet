@@ -16,32 +16,42 @@ const ROOT = (typeof args === 'string' && args) || '/Users/williambrach/Develope
 const APP_SUMMARY = `
 APP: "htmlet" (dir: html-share). A small self-hosted FastAPI service that hosts single
 HTML files at clean public URLs with token-gated uploads. Deployment target stated by the
-owner: Docker, reverse-proxied by **Traefik** (NOTE: the repo currently only ships a
-Caddyfile + an optional commented-out Caddy compose service — there is NO Traefik config
-present yet; treat that absence as in-scope).
+owner: Docker, reverse-proxied by **Traefik**, using the config in docs/traefik/.
 
 KEY FILES (read them yourself; do not assume):
-  ${ROOT}/app/main.py        - routes: GET / (admin UI), /healthz, /favicon.ico, /robots.txt,
-                                /api/login, /api/logout, /api/session, POST /api/upload,
-                                PUT/GET/DELETE /api/files[/{slug}], and the public catch-all GET /{name}.
+  ${ROOT}/app/main.py        - routes: GET / (admin UI), /healthz, /favicon.ico, /favicon.svg,
+                                /robots.txt, /skill.md, /api/login, /api/logout, /api/session,
+                                POST /api/upload, GET /api/files, PUT/DELETE /api/files/{slug},
+                                the MCP server at /mcp (tools publish_page, list_pages, get_page,
+                                delete_page), and the public catch-all GET /{name}.
                                 Upload size enforcement (_reject_oversized_content_length,
-                                _read_body_capped, _extract_upload), serve headers, CSPs, cookie set.
+                                _read_body_capped, _with_capped_body, _extract_upload), serve
+                                headers, CSPs, cookie set.
   ${ROOT}/app/security.py    - slug regex + reserved slugs, API-key constant-time compare,
                                 HMAC-SHA256 signed session token, session cookie validation,
                                 require_auth dependency, X-HS-Auth + SameSite=Strict CSRF story.
+                                ApiKeyVerifier guards /mcp, which require_auth does not cover.
   ${ROOT}/app/storage.py     - filesystem storage; _path_for resolve+parent guard, O_EXCL create,
                                 tempfile+rename overwrite, auto-slug allocation, capacity/count.
-  ${ROOT}/app/config.py      - env-driven Settings, fail-closed validate(), session secret derivation.
+  ${ROOT}/app/config.py      - env-driven Settings, fail-closed validate() (rejects known placeholder
+                                keys and keys under 16 chars), session secret derivation.
   ${ROOT}/app/templates/index.html - admin UI (inline JS): login, drop-zone upload, page list,
                                 replace/delete. DOM construction (textContent vs innerHTML, CSS.escape).
-  ${ROOT}/Dockerfile         - python:3.12-slim, non-root uid 10001, healthcheck, uvicorn --proxy-headers.
+  ${ROOT}/Dockerfile         - multi-stage python:3.15-alpine, non-root uid 10001, healthcheck,
+                                uvicorn --proxy-headers.
                                 NOTE: installs UNPINNED deps via 'uv pip install ... >=' (NOT from uv.lock).
-  ${ROOT}/docker-compose.yml - htmlet service + commented Caddy service; direct 8080 host port mapping;
-                                API_KEYS passed as env; named volume htmlet-data:/data.
-  ${ROOT}/Caddyfile          - the CURRENT reverse-proxy config (Caddy, not Traefik).
-  ${ROOT}/.env.example       - documents env vars; default API_KEYS=change-me-please.
+  ${ROOT}/docker-compose.yml - direct deployment, no proxy: 8080 host port mapping; API_KEYS passed as
+                                env; named volume htmlet-data:/data; mem/pids limits, cap_drop ALL,
+                                no-new-privileges.
+  ${ROOT}/docs/traefik/docker-compose.yml, ${ROOT}/docs/traefik/dynamic/tls.yml
+                              - production deployment: Traefik v3 with TLS, HTTPS redirect, rate-limit,
+                                header and in-flight middlewares, separate ADMIN_HOST and PAGES_HOST
+                                routers, app on an internal network with a read-only rootfs.
+  ${ROOT}/.github/workflows/build.yml - runs the tests, then builds and pushes the image to GHCR.
+  ${ROOT}/.env.example       - documents env vars; API_KEYS is a placeholder the app refuses to start with.
   ${ROOT}/.dockerignore, ${ROOT}/.gitignore - exclude data/, .env, etc.
-  ${ROOT}/pyproject.toml, ${ROOT}/uv.lock - deps: fastapi>=0.110, uvicorn[standard]>=0.29, python-multipart>=0.0.9.
+  ${ROOT}/pyproject.toml, ${ROOT}/uv.lock - the declared and locked dependencies.
+  ${ROOT}/tests/             - pytest suite; shows the behavior the owner expects.
 `
 
 const THREAT_MODEL = `
@@ -165,7 +175,7 @@ const SYNTHESIS_SCHEMA = {
       },
     },
     missing_controls: { type: 'array', items: { type: 'string' } },
-    traefik_hardening: { type: 'string', description: 'concrete, paste-ready guidance: compose labels, TLS, security-headers + rate-limit middleware, network isolation, port removal, FORWARDED_ALLOW_IPS / BASE_URL' },
+    traefik_hardening: { type: 'string', description: 'concrete, paste-ready changes to docs/traefik/: compose labels, TLS, security-headers + rate-limit middleware, network isolation, FORWARDED_ALLOW_IPS / BASE_URL' },
     prioritized_remediations: {
       type: 'array',
       items: {
@@ -195,7 +205,8 @@ derivation (sha256 over sorted API keys when SESSION_SECRET unset) predictable o
 a way that weakens it? Cookie flags (HttpOnly, SameSite=Strict, Secure only when scheme==https
 — what if behind a proxy and scheme detection fails?). The X-HS-Auth:1 + SameSite=Strict CSRF
 defense for cookie auth — does it actually hold against A3 (a same-site sandboxed page) and A4?
-allow_anonymous footgun. logout cookie deletion. login endpoint behavior on bad key.`,
+allow_anonymous footgun. logout cookie deletion. login endpoint behavior on bad key. The MCP
+server at /mcp: do the same keys guard every tool, and when does _mcp_auth() drop auth?`,
   },
   {
     key: 'content-isolation-xss',
@@ -228,10 +239,12 @@ could collide or escape; whether reserved-slug list is complete vs the registere
     label: 'find:dos+limits',
     focus: `Denial-of-service & resource exhaustion. Trace ALL upload-size enforcement paths:
 Content-Length pre-check (spoofable?), streaming _read_body_capped (buffers whole body in
-memory), multipart form() max_part_size/max_files/max_fields, and the post-read length check.
+memory), multipart uploads (_with_capped_body plus form() max_part_size/max_files/max_fields),
+and the MCP publish_page length check.
 Memory amplification: every upload and every serve reads the full file into RAM — what's the
 worst case under concurrency * MAX_UPLOAD_BYTES? MAX_FILES cap and the 507 path. CRITICAL: is
-there ANY rate limiting / brute-force protection on /api/login or write endpoints? Slowloris /
+there ANY rate limiting / brute-force protection on /api/login or write endpoints, in the app
+or in docs/traefik (does it cover every host and path)? Slowloris /
 slow-body (uvicorn defaults). list_files pagination + the glob/sort cost at MAX_FILES scale.
 auto-slug _scan_auto_high cost. Any ReDoS in regexes. Unbounded header/cookie handling.`,
   },
@@ -240,9 +253,9 @@ auto-slug _scan_auto_high cost. Any ReDoS in regexes. Unbounded header/cookie ha
     label: 'find:http+proxy',
     focus: `HTTP semantics, host/proxy trust, and response headers. Host-header spoofing in
 _public_base/_url when BASE_URL unset; the interaction with uvicorn --proxy-headers +
-FORWARDED_ALLOW_IPS (default 127.0.0.1) — what happens behind Traefik on a docker network if
-it's NOT widened, and what's the risk if widened to a broad CIDR (X-Forwarded-* / scheme / IP
-spoofing, log forgery)? Missing security headers on API/JSON responses vs served/index pages.
+FORWARDED_ALLOW_IPS (default 127.0.0.1; docs/traefik pins it to the internal subnet) — what's
+the risk of that CIDR or a broader one (X-Forwarded-* / scheme / IP spoofing, log forgery)?
+/mcp's host allowlist (BASE_URL + FASTMCP_HTTP_ALLOWED_HOSTS). Missing security headers on API/JSON responses vs served/index pages.
 CORS posture (none configured — correct?). Public exposure of /api/docs + /api/openapi.json
 (unauthenticated API surface disclosure). Open-redirect potential. Cache-Control on served
 user pages (public, max-age=60) — cache poisoning / serving stale-after-delete. Response
@@ -251,42 +264,41 @@ splitting / header injection via any reflected value.`,
   {
     key: 'deployment-docker',
     label: 'find:docker',
-    focus: `Container & compose hardening (Dockerfile + docker-compose.yml). Non-root uid 10001
-is good — but assess: read-only root filesystem? cap_drop ALL? security_opt no-new-privileges?
-PID/memory/CPU limits (fork bomb / OOM)? tmpfs for /tmp (tempfile writes)? The Dockerfile
-installs UNPINNED deps ('uv pip install fastapi>=... ') instead of the pinned uv.lock — supply
-chain & reproducibility risk; base image python:3.12-slim patch cadence. Secrets via env
-(API_KEYS visible in docker inspect / process env) vs docker secrets. The direct '8080:8080'
-host port mapping (becomes an unencrypted bypass if Traefik is added and it isn't removed).
+    focus: `Container & compose hardening (Dockerfile + both compose files). Both already run
+non-root with cap_drop ALL, no-new-privileges and mem/pids limits; only docs/traefik adds a
+read-only rootfs and a tmpfs /tmp. Assess what is still missing (CPU limits, the traefik
+service's own hardening). The Dockerfile installs UNPINNED deps ('uv pip install fastapi>=... ')
+instead of the pinned uv.lock — supply chain & reproducibility risk; base image
+python:3.15-alpine patch cadence. Secrets via env (API_KEYS visible in docker inspect / process
+env) vs docker secrets. The direct '8080:8080' host port mapping in docker-compose.yml
+(unencrypted; docs/traefik has none).
 Volume ownership/permissions for /data. Healthcheck quality. Any secrets baked into the image.`,
   },
   {
     key: 'traefik-infra',
     label: 'find:traefik',
-    focus: `Reverse-proxy / network architecture for the STATED Traefik deployment. The repo has
-NO Traefik config at all (only a Caddyfile). Evaluate the gap and what a SECURE Traefik setup
-requires: router/service labels; an ACME/TLS cert resolver and HTTPS redirect; removing the
-htmlet '8080:8080' host port so ONLY Traefik is exposed; a Traefik network the app joins
-(internal: true backend); setting FORWARDED_ALLOW_IPS to the Traefik container/network so scheme
-detection works, and BASE_URL to the public https origin (host-spoof mitigation); a Traefik
-security-headers middleware (HSTS, nosniff, referrer-policy, frame-deny for admin) as
-defense-in-depth; a Traefik RATE-LIMIT middleware to compensate for the app's lack of one
-(esp. /api/login + write API); serving hosted pages on an ISOLATED subdomain that shares no
-cookies with anything sensitive; Traefik dashboard/api exposure (must be off or auth'd);
-TLS options (min version, ciphers). Produce concrete label/middleware recommendations.`,
+    focus: `Reverse-proxy / network architecture of the shipped Traefik deployment
+(docs/traefik/docker-compose.yml + dynamic/tls.yml). Check that it does what its comments claim:
+router rules and priorities (which hosts and paths reach the admin UI, the API and /mcp, and
+which rate limit applies to each, esp. /api/login); ACME/TLS resolver and HTTPS redirect; ONLY
+Traefik exposed, app on the internal network; FORWARDED_ALLOW_IPS and BASE_URL values
+(host-spoof mitigation); the security-headers middleware (HSTS, nosniff, referrer-policy,
+frame-deny for admin); hosted pages on an ISOLATED host that shares no cookies with anything
+sensitive; Traefik dashboard/api exposure and the mounted docker socket; TLS options (min
+version, ciphers); option names that are valid in the pinned Traefik version. Produce concrete
+label/middleware recommendations.`,
   },
   {
     key: 'secrets-config',
     label: 'find:secrets+config',
     focus: `Secrets & configuration hygiene. The fail-closed validate() requires API_KEYS or
-explicit anonymous mode — but does it reject WEAK/DEFAULT keys? .env.example ships
-API_KEYS=change-me-please and there's a real .env in the working tree; flag the risk of
-deploying with a guessable/default key (no strength/entropy check). SESSION_SECRET optionality
+explicit anonymous mode, and rejects known placeholders and keys under 16 characters — is that
+enough, and does it cover the .env.example placeholder? SESSION_SECRET optionality
 and its derivation from keys. Whether keys or secrets can leak via logs, error messages, the
 /api response bodies, OpenAPI schema, or stack traces (debug mode?). Is uvicorn/FastAPI debug
 or reload off in prod? The genkey helper & docs guidance. allow_anonymous documentation/footgun.
 .gitignore/.dockerignore actually covering .env and data/. Recommend concrete config-hardening
-defaults (key length enforcement, startup warning on default key, etc.).`,
+defaults.`,
   },
 ]
 
@@ -394,10 +406,10 @@ Produce the final report via the schema:
   - confirmed_findings: dedup/merge the evidence into a clean prioritized list with concrete fixes.
   - missing_controls: defense-in-depth that's absent (e.g. rate limiting, weak-key rejection, abuse/
     takedown, audit logging) — fold in the completeness gaps where valid.
-  - traefik_hardening: PASTE-READY guidance for a secure Traefik deployment — compose labels, TLS +
-    HTTPS redirect, removing the 8080 host port, a security-headers middleware, a rate-limit
-    middleware (to cover the app's missing rate limiting, esp. /api/login), FORWARDED_ALLOW_IPS +
-    BASE_URL, isolated-subdomain hosting, dashboard off. Be specific and correct for Traefik v3.
+  - traefik_hardening: PASTE-READY changes to docs/traefik/ — compose labels, TLS, the
+    security-headers and rate-limit middlewares (the app itself has no rate limiting, so coverage
+    of /api/login matters most), FORWARDED_ALLOW_IPS + BASE_URL, admin/pages host isolation. Say
+    what is already right. Be specific and correct for the pinned Traefik version.
   - prioritized_remediations: ordered action list (priority 1 = do first).
   - residual_risk: be honest — hosting arbitrary active HTML on a domain has irreducible risk;
     state what remains even after every fix (abuse/phishing/reputation), and the ONE architectural

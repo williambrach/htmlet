@@ -1,14 +1,17 @@
-# Build the htmlet image and push it to GHCR (ghcr.io/williambrach/htmlet).
+# Run the tests, then build the htmlet image and push it to GHCR
+# (ghcr.io/williambrach/htmlet). Failing tests block the build and the push.
 #
 # The image is config-free: all runtime configuration (API_KEYS, BASE_URL, ...)
 # is injected at `docker compose up` time from the server's .env — never baked
 # into the image (.env is also excluded via .dockerignore).
 #
 # Tags pushed:
-#   latest        — every push to main
-#   sha-<commit>  — every push to main (pin deploys to this for reproducibility)
+#   latest        — every push to main, and vX.Y.Z git tags (metadata-action adds it)
+#   sha-<commit>  — every push to main or of a v* tag (pin deploys to this for
+#                   reproducibility)
 #   X.Y.Z / X.Y   — on vX.Y.Z git tags
-# Pull requests build the image (catching Dockerfile breakage) but do not push.
+# Pull requests run the tests and build the image (catching Dockerfile breakage)
+# but do not push.
 #
 # NOTE: the GHCR package is PRIVATE on first push. Either make it public
 # (github.com/users/williambrach/packages) or `docker login ghcr.io` on the
@@ -22,7 +25,20 @@ on:
   pull_request:
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      # setup-uv publishes exact version tags only (there is no moving v10 tag).
+      - uses: astral-sh/setup-uv@v10.4.2
+      # uv picks the Python version from .python-version.
+      - run: uv sync --locked
+      - run: uv run --no-sync pytest
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -7,8 +7,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from . import folders, storage
+from .body import SMALL_BODY, read_body_capped
 from .config import settings
 from .models import DeleteResult, FileRef, FolderCreate, FolderEntry, FolderList
 from .security import is_valid_slug, require_auth, validate_slug
@@ -24,10 +27,15 @@ def _entry(request: Request, folder: folders.Folder) -> FolderEntry:
     base = settings.base_url or str(request.base_url).rstrip("/")
     pages = []
     for slug in folder.pages:
-        path = storage.path_if_exists(slug)
-        if path is not None:
+        page = storage.find_file(slug)
+        if page is not None:
             pages.append(
-                FileRef(slug=slug, url=f"{base}/{slug}", size=path.stat().st_size)
+                FileRef(
+                    slug=slug,
+                    url=f"{base}/{slug}",
+                    size=page.size,
+                    protected=page.protected,
+                )
             )
     return FolderEntry(slug=folder.slug, url=f"{base}/f/{folder.slug}", pages=pages)
 
@@ -39,12 +47,30 @@ def _required_folder(slug: str) -> folders.Folder:
     return folder
 
 
-@api.post("", status_code=201)
-def create_folder(body: FolderCreate, request: Request) -> FolderEntry:
-    validate_slug(body.slug)
-    if not folders.create(body.slug):
-        raise HTTPException(409, f"folder '{body.slug}' already exists")
-    return _entry(request, folders.Folder(body.slug, []))
+@api.post(
+    "",
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": FolderCreate.model_json_schema()}
+            },
+        }
+    },
+)
+async def create_folder(request: Request) -> FolderEntry:
+    # Read the body here instead of declaring a model parameter, which FastAPI would
+    # buffer in full before checking the API key.
+    raw = await read_body_capped(request, SMALL_BODY)
+    try:
+        slug = FolderCreate.model_validate_json(raw).slug
+    except ValidationError:
+        raise HTTPException(400, 'body must be JSON: {"slug": "..."}') from None
+    validate_slug(slug)
+    if not await run_in_threadpool(folders.create, slug):
+        raise HTTPException(409, f"folder '{slug}' already exists")
+    return _entry(request, folders.Folder(slug, []))
 
 
 @api.get("")

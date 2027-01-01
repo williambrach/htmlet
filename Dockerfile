@@ -2,37 +2,38 @@
 # ---------------------------------------------------------------------------- #
 # Multi-stage build: deps are resolved + installed into a throwaway venv in the
 # `build` stage; the final stage copies ONLY that venv, so neither the uv binary
-# (~35 MB) nor any build scratch ends up in the shipped image. Result: ~66 MB
-# (Alpine/musl) vs ~222 MB for the old single-stage python:3.12-slim build.
+# nor any build scratch ends up in the shipped image.
 #
-# Runtime deps are a curated SUBSET of fastapi[standard]: the image runs uvicorn
-# directly (see CMD), so it does NOT need the fastapi CLI tree (fastapi-cli,
-# typer, rich, sentry-sdk), Jinja2 (templates are served via HTMLResponse),
-# email-validator, httpx, websockets, or watchfiles. pyproject.toml keeps
-# fastapi[standard] for the local `fastapi dev` workflow; only the image is
-# trimmed. python-multipart IS required — it backs request.form()/UploadFile.
+# Runtime deps are fastapi[mcp] plus a curated SUBSET of fastapi[standard]: the
+# image runs uvicorn directly (see CMD), so it does NOT need the fastapi CLI tree
+# (fastapi-cli, typer, sentry-sdk), Jinja2 (templates are served via HTMLResponse),
+# or email-validator. pyproject.toml keeps fastapi[standard] for the local
+# `fastapi dev` workflow; only the image is trimmed. python-multipart IS required —
+# it backs request.form()/UploadFile.
 #
-# NOTE: this installs latest-compatible versions (no uv.lock / --require-hashes).
-# To restore a pinned, hash-verified supply chain, generate a runtime lockfile:
-#   printf 'fastapi\nuvicorn\npython-multipart\n' \
-#     | uv pip compile --generate-hashes - -o requirements-runtime.txt
-# then below: uv pip install --no-cache --require-hashes -r requirements-runtime.txt
+# Versions and hashes come from uv.lock, so the image runs what CI tested. uv.lock
+# only constrains the list below; it doesn't pull in the rest of fastapi[standard].
+# To pick up new releases (security fixes too): `uv lock --upgrade`, test, commit.
 # ---------------------------------------------------------------------------- #
-FROM python:3.13-alpine AS build
+FROM python:3.15-alpine AS build
 
 # uv for fast installs. Optional hardening: pin by digest, e.g.
-#   COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:... /uv /bin/uv
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /bin/uv
+#   COPY --from=ghcr.io/astral-sh/uv:0.13@sha256:... /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/uv
 
 # Don't let uv fetch a managed CPython — build the venv against the image's own
 # interpreter so it stays ABI-compatible with the runtime stage below.
 ENV UV_PYTHON_DOWNLOADS=0
-RUN uv venv /opt/venv \
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv export --locked --no-dev --no-emit-project -q -o constraints.txt \
+    && uv venv /opt/venv \
     && VIRTUAL_ENV=/opt/venv uv pip install --no-cache \
-        fastapi uvicorn python-multipart
+        --constraint constraints.txt \
+        "fastapi[mcp]" uvicorn python-multipart
 
 # ---------------------------------------------------------------------------- #
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

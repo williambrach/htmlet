@@ -4,7 +4,7 @@ Host HTML pages at clean public URLs. Upload `page.html`, get back
 `https://your-domain/html-1` — it renders in the browser as real HTML.
 Group pages into folders and share one folder link so visitors can choose a page.
 
-Uploading needs an API key. Viewing is public.
+Uploading needs an API key. Viewing is public, unless a page has a password.
 
 ![htmlet web UI — drag an HTML file in and get a live URL back](docs/screenshot.png)
 
@@ -26,9 +26,10 @@ pages persist in the `htmlet-data` Docker volume (created automatically).
 ## Use
 
 **Web UI** — open the site, sign in with your key, drop an `.html` file, get the
-live URL. Create a folder, select it beside each page, then copy its public
-`/f/<folder>` link. Visitors can search and open pages from that link. Deleting
-a folder leaves its pages and individual URLs intact.
+live URL. The page list lets you replace or delete pages and set passwords.
+Create a folder, select it beside each page, then copy its public `/f/<folder>`
+link. Visitors can search and open pages from that link. Deleting a folder leaves
+its pages and individual URLs intact.
 
 **curl**
 
@@ -57,7 +58,8 @@ curl -H "X-API-Key: $KEY" $SRV/api/folders
 Each page belongs to at most one folder. Adding it to another folder moves it.
 `DELETE /api/folders/<folder>/pages/<page>` removes membership;
 `DELETE /api/folders/<folder>` removes only the folder. Existing flat page URLs
-and upload commands keep working. Folder metadata persists in `folders.sqlite3`
+and upload commands keep working. A folder link is public and lists the names of all
+its pages; one with a password still asks for it when opened. Folder metadata persists in `folders.sqlite3`
 inside the configured data directory.
 
 The CLI offers the same workflow: `htmlet folder create project`,
@@ -76,7 +78,7 @@ needs no clone — one curl against your server:
 mkdir -p ~/.claude/skills/htmlet && curl -fsSL https://your-domain/skill.md -o ~/.claude/skills/htmlet/SKILL.md
 
 # Codex
-mkdir -p ~/.codex/skills/htmlet && curl -fsSL https://your-domain/skill.md -o ~/.codex/skills/htmlet/SKILL.md
+mkdir -p ~/.agents/skills/htmlet && curl -fsSL https://your-domain/skill.md -o ~/.agents/skills/htmlet/SKILL.md
 ```
 
 (No server yet? Swap the URL for
@@ -87,7 +89,126 @@ things like *"publish this report with htmlet"* — the agent uploads the file a
 returns the shareable link. Named slugs are idempotent, so the agent can keep
 updating a page without changing its URL.
 
+**MCP** — every instance is also an [MCP](https://modelcontextprotocol.io) server
+at `/mcp` (Streamable HTTP), with tools to publish, list, read and delete pages, to
+split a receipt, and to read [agent traces](#agent-traces).
+It takes the same API keys, sent as a bearer token:
+
+```bash
+# Claude Code
+claude mcp add --transport http htmlet https://your-domain/mcp --header "Authorization: Bearer $HTMLET_KEY"
+
+# Codex
+codex mcp add htmlet --url https://your-domain/mcp --bearer-token-env-var HTMLET_KEY
+```
+
+In Claude (web, desktop, mobile), add a
+[custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL
+`https://your-domain/mcp` and sign-in method **API key**. Enter your key and send it as
+**Authorization: Bearer**; `/mcp` doesn't accept `x-api-key`. If the dialog has no
+**API key** option, choose **No sign-in** and add a request header `authorization` with
+the value `Bearer your-api-key`.
+Claude connects from Anthropic's servers, so your instance has to be reachable over
+public HTTPS. ChatGPT can't send an API key, so it doesn't work with `/mcp`.
+
+On a public domain, set `BASE_URL`: `/mcp` refuses hosts it doesn't know. With the
+Traefik setup, connect to `https://ADMIN_HOST/mcp`.
+
+MCP suits small pages. Requests are capped at 4 MiB *after* JSON encoding, where every
+quote and line break counts double, and reading a page back stops at 150,000 bytes.
+Use the API or CLI for anything larger.
+
+**Split a receipt** — the `publish_split` tool turns a receipt into a page where you tap
+who had what and everyone sees how much they pay. Send your assistant a photo of the
+receipt and some names; the server checks that the lines add up to the total. The split
+is saved in the link, so sharing the link shares the split. Give it an IBAN too, and the
+page shows where to send the money.
+
+For coding agents there is a short guide,
+[skills/htmlet-split/](skills/htmlet-split/SKILL.md):
+
+```bash
+# Claude Code (for Codex use ~/.agents/skills/htmlet-split)
+mkdir -p ~/.claude/skills/htmlet-split && curl -fsSL https://raw.githubusercontent.com/williambrach/htmlet/main/skills/htmlet-split/SKILL.md -o ~/.claude/skills/htmlet-split/SKILL.md
+```
+
+## Password-protect a page
+
+A page with a password shows an unlock form first. Passwords are 8 to 256
+characters. Replacing the page keeps its password.
+
+**Web UI** — fill in the password field when you publish, or use **Password** in
+the page list to set, change or remove it.
+
+**curl and CLI** (`client/htmlet.py` reads `HTMLET_SERVER` and `HTMLET_KEY`)
+
+```bash
+read -rs PAGE_PASSWORD   # type the password, then Enter
+
+# Publish with a password
+curl -X PUT -F file=@page.html --form-string "password=$PAGE_PASSWORD" \
+  -H "X-API-Key: $KEY" $SRV/api/files/landing
+
+# Remove it: the page becomes public
+curl -X DELETE -H "X-API-Key: $KEY" $SRV/api/files/landing/password
+
+# CLI: asks for the password, or reads it with --password-file PATH
+python3 client/htmlet.py upload page.html --slug landing --ask-password
+python3 client/htmlet.py password landing --ask-password   # set or change
+python3 client/htmlet.py password landing --remove
+```
+
+**MCP** — `publish_page` takes an optional `password`. It stays in the
+conversation history, so don't reuse a personal one. No tool removes a password.
+
+Limits:
+
+- Use HTTPS, or the password travels in plain text.
+- Pages are not encrypted on disk.
+- A locked page won't unlock inside another site's iframe.
+- Deleting a page and creating it again drops its password.
+- Adding a password to a public page can take a minute to reach everyone, because
+  browsers and proxies may cache public pages for that long.
+- Each client IP gets 10 wrong passwords a minute. Behind a proxy, set
+  `FORWARDED_ALLOW_IPS` correctly, or all visitors share that limit.
+
+## Agent traces
+
+Link the coding-agent sessions behind a pull request to it, so a review agent can read
+why the code looks the way it does. Traces are private: unlike pages, reading one needs
+a key.
+
+```bash
+uv tool install git+https://github.com/williambrach/htmlet   # the htmlet CLI
+export HTMLET_SERVER=https://your-domain HTMLET_KEY=your-api-key
+
+# On your feature branch, after pushing it
+htmlet trace push --dry-run   # print exactly what would be uploaded
+htmlet trace push --pr 12     # upload it and list it in a comment on PR 12
+```
+
+This finds the Claude Code and Codex sessions that worked on the branch. Pushing again
+replaces their traces and updates the comment. `--pr` uses the
+[GitHub CLI](https://cli.github.com); without it, traces are only linked to the branch.
+Codex records only the branch a session started on, so name a session that switched
+branches with `--session`.
+
+**What gets uploaded** — the whole session: prompts, replies, tool calls and shortened
+tool results, but not the model's private reasoning or subagents' own sessions. Keys,
+passwords and tokens in known formats are masked on your machine first, and so are the
+secrets in your environment and `.env` files. That can't catch everything: check the dry
+run before you push a session that handled sensitive data.
+
+**Review agents** read traces with the MCP tools `list_traces` and `get_trace` (or
+`htmlet trace list --pr 12` and `htmlet trace show <id>`). Give them a key from
+`READ_KEYS`: it can read traces and nothing else, so a review agent that gets tricked
+can't change your pages.
+
 ## Config
 
 Everything is an environment variable — see [.env.example](.env.example).
 Only `API_KEYS` is required (comma-separated: add a key per user, remove one to revoke).
+`READ_KEYS` adds keys that can only read agent traces.
+A few rarely needed ones (such as `SLUG_PREFIX`) are only in
+[app/config.py](app/config.py); to set those, add them to `environment:` in the
+compose file.

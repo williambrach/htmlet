@@ -1,15 +1,17 @@
 # Production deployment: htmlet behind Traefik v3 with automatic HTTPS.
 #
-# What this hardens vs. the plain docker-compose.yml (see SECURITY_REVIEW.md):
+# What this hardens vs. the plain docker-compose.yml:
 #   * TLS termination + forced HTTP->HTTPS redirect (Let's Encrypt, auto-renewed).
 #   * The app is NOT exposed on the host — it is reachable ONLY through Traefik,
 #     on an `internal` Docker network with no outbound route.
-#   * A request-header size cap at the edge (blunts the DOS-3 header-flood OOM).
-#   * A tight rate limit on /api/login + a looser one elsewhere (the app itself has
-#     no rate limiting — this is the backstop against key brute-forcing / floods).
-#   * Hosted pages served on a SEPARATE cookieless origin from the admin/API host,
-#     so even a fully-malicious uploaded page can never reach the admin session.
-#   * Container resource + capability limits (mem/pids/cap_drop/no-new-privileges/read-only).
+#   * A request-header size cap at the edge (blunts header floods).
+#   * Rate limits: tight on ADMIN_HOST/api/login and on /api/unlock/ (both hosts),
+#     looser elsewhere. /api/login on PAGES_HOST only gets the looser pages limit.
+#     The app itself limits only page unlock attempts.
+#   * A SEPARATE host for sharing pages. Both hosts serve the whole app, so sign in
+#     only on ADMIN_HOST: then PAGES_HOST never holds a session cookie. On either
+#     host, the sandbox CSP is what keeps an uploaded page away from the session.
+#   * A read-only root filesystem for the app container.
 #
 # Deploy: copy this folder (docker-compose.yml + dynamic/) to your server and put
 # your .env next to this file, then:
@@ -44,8 +46,8 @@ services:
       # Global HTTP -> HTTPS redirect.
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
-      # Bound total request header bytes to blunt the DOS-3 header-flood at the edge.
-      - --entrypoints.websecure.http.maxRequestHeaderBytes=65536
+      # Bound total request header bytes to blunt header floods at the edge.
+      - --entrypoints.websecure.http.maxHeaderBytes=65536
       # Let's Encrypt via TLS-ALPN challenge (needs only port 443).
       - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL in .env}
       - --certificatesresolvers.le.acme.tlschallenge=true
@@ -71,19 +73,26 @@ services:
     # NO `ports:` — the app is reachable ONLY via Traefik on the internal network.
     environment:
       API_KEYS: "${API_KEYS:?set API_KEYS in .env}"
+      # Optional keys that can only read agent traces (see .env.example).
+      READ_KEYS: "${READ_KEYS:-}"
       DATA_DIR: /data
       MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-5242880}"
       MAX_FILES: "${MAX_FILES:-10000}"
       # Pin the public origin so returned links are correct and the Host header
       # cannot be spoofed regardless of forwarded-header trust.
       BASE_URL: "${BASE_URL:?set BASE_URL=https://your-pages-host in .env}"
+      # /mcp only answers hosts it knows. BASE_URL covers PAGES_HOST; this adds the
+      # admin host, where MCP clients should connect (https://ADMIN_HOST/mcp).
+      FASTMCP_HTTP_ALLOWED_HOSTS: '["${ADMIN_HOST}"]'
       # Trust X-Forwarded-* ONLY from the pinned internal subnet Traefik connects from.
       FORWARDED_ALLOW_IPS: "172.28.0.0/16"
-    # No `command:` override — the image's `fastapi run` CMD is used (proxy-headers
-    # are on by default; FORWARDED_ALLOW_IPS above is read by uvicorn). The two
-    # former uvicorn-only flags now live at the Traefik edge: the Server header is
-    # stripped by the sec-headers middleware (customResponseHeaders) and concurrency
-    # is capped by the `maxconn` inFlightReq middleware (see labels below).
+      CONTENT_SECURITY_POLICY: "${CONTENT_SECURITY_POLICY:-sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads}"
+      # Optional. Empty means the app's defaults (see .env.example).
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      SESSION_MAX_AGE: "${SESSION_MAX_AGE:-}"
+    # No `command:` override: the image's uvicorn CMD already passes --proxy-headers,
+    # and uvicorn reads FORWARDED_ALLOW_IPS above. Traefik strips the Server header
+    # and caps concurrency (the sec-headers and maxconn labels below).
     volumes:
       # Named volume: created automatically on first `up` with the right ownership
       # (the image ships /data owned by the app user) — zero setup. To keep pages
@@ -93,7 +102,8 @@ services:
       - htmlet-data:/data
     networks: [internal]
     # Resource + capability hardening (bounds OOM blast radius; minimal privileges).
-    mem_limit: 256m
+    # Idle is about 130 MB; several multi-megabyte MCP publishes at once need the rest.
+    mem_limit: 512m
     pids_limit: 256
     read_only: true
     tmpfs:
@@ -115,15 +125,24 @@ services:
       - traefik.http.routers.htmlet-login.tls.options=modern@file
       - traefik.http.routers.htmlet-login.middlewares=sec-headers@docker,admin-frame@docker,ratelimit-login@docker,maxconn@docker
 
-      # --- Router 2: admin UI + write API (primary host) ---
+      # --- Page unlock attempts, on both hosts: same tight limit as login ---
+      - traefik.http.routers.htmlet-unlock.rule=(Host(`${ADMIN_HOST}`) || Host(`${PAGES_HOST}`)) && PathPrefix(`/api/unlock/`)
+      - traefik.http.routers.htmlet-unlock.priority=100
+      - traefik.http.routers.htmlet-unlock.entrypoints=websecure
+      - traefik.http.routers.htmlet-unlock.tls.certresolver=le
+      - traefik.http.routers.htmlet-unlock.tls.options=modern@file
+      - traefik.http.routers.htmlet-unlock.middlewares=sec-headers@docker,ratelimit-login@docker,maxconn@docker
+
+      # --- Router 2: everything else on the admin host (UI, API, /mcp) ---
       - traefik.http.routers.htmlet-admin.rule=Host(`${ADMIN_HOST}`)
       - traefik.http.routers.htmlet-admin.entrypoints=websecure
       - traefik.http.routers.htmlet-admin.tls.certresolver=le
       - traefik.http.routers.htmlet-admin.tls.options=modern@file
       - traefik.http.routers.htmlet-admin.middlewares=sec-headers@docker,admin-frame@docker,ratelimit-api@docker,maxconn@docker
 
-      # --- Router 3: public hosted pages on a SEPARATE cookieless origin ---
-      # (No admin-frame here: hosted pages are sandboxed and may legitimately be embedded.)
+      # --- Router 3: the host for sharing pages ---
+      # No path filter, so the admin UI and API answer here too.
+      # No admin-frame: hosted pages are sandboxed and may legitimately be embedded.
       - traefik.http.routers.htmlet-pages.rule=Host(`${PAGES_HOST:?set PAGES_HOST in .env}`)
       - traefik.http.routers.htmlet-pages.entrypoints=websecure
       - traefik.http.routers.htmlet-pages.tls.certresolver=le
@@ -135,12 +154,12 @@ services:
       - traefik.http.middlewares.sec-headers.headers.stsIncludeSubdomains=false
       - traefik.http.middlewares.sec-headers.headers.contentTypeNosniff=true
       - traefik.http.middlewares.sec-headers.headers.referrerPolicy=no-referrer
-      # Strip the upstream Server header (anti-fingerprinting) — replaces the
-      # former uvicorn --no-server-header. An empty value removes the header.
+      # Strip the upstream Server header (anti-fingerprinting). An empty value
+      # removes the header.
       - traefik.http.middlewares.sec-headers.headers.customResponseHeaders.Server=
       - traefik.http.middlewares.admin-frame.headers.frameDeny=true
-      # Cap simultaneous in-flight requests at the edge — replaces the former
-      # uvicorn --limit-concurrency 200 (rejects excess with 429 before the app).
+      # Cap simultaneous in-flight requests at the edge (excess gets a 429 before
+      # reaching the app).
       - traefik.http.middlewares.maxconn.inflightreq.amount=200
       # Rate limits are per source IP (Traefik is the edge, so it sees the real client IP).
       # If you put a CDN/LB in front of Traefik, configure sourceCriterion accordingly.

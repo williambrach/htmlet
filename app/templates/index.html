@@ -152,13 +152,15 @@
   .phead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
   .ptitle { font-family: var(--sans); font-weight: 600; font-size: 15px; margin: 0; }
   .pmsg { font-family: var(--mono); font-size: 13px; color: var(--ink-2); margin: 12px 2px; }
-  .prow { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--rule); border-radius: 6px; transition: background 0.4s ease; }
+  .prow { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--rule); border-radius: 6px; transition: background 0.4s ease; }
   .prow:first-of-type { border-top: 0; }
   .prow.flash { background: rgba(31,157,87,0.12); }
-  .pslug { font-family: var(--mono); font-size: 14px; color: var(--accent); text-decoration: none; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pslug { font-family: var(--mono); font-size: 14px; color: var(--accent); text-decoration: none; flex: 1; min-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pslug:hover { text-decoration: underline; }
   .psize { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
-  .pactions { display: flex; gap: 8px; flex: none; }
+  .pactions { display: flex; gap: 8px; flex: none; margin-left: auto; }
+  .pedit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 2px 4px 10px; }
+  .pedit .keyinput { flex: 1; width: auto; min-width: 160px; padding: 6px 11px; }
   .folder-form { display: flex; gap: 8px; margin-top: 16px; }
   .folder-form .keyinput { flex: 1; min-width: 0; }
   .folder-list { margin-top: 14px; }
@@ -169,6 +171,7 @@
   @media (max-width: 560px) {
     .prow { flex-wrap: wrap; }
     .pactions { width: 100%; justify-content: flex-end; }
+    .folder-select { min-width: 0; }
     .folder-row { flex-wrap: wrap; }
   }
 
@@ -276,10 +279,16 @@
               <span class="ext">.html</span>
             </span>
           </div>
+          <div class="field">
+            <span class="flabel">Password (optional)</span>
+            <span class="finput">
+              <input id="password" type="password" autocomplete="new-password" minlength="8" aria-label="Password (optional)" />
+            </span>
+          </div>
         </div>
 
         <div class="formfoot">
-          <span class="hint">Published pages are public at their URL.</span>
+          <span class="hint">Published pages are public at their URL unless they have a password.</span>
           <button id="submit" class="btn" type="submit">Publish</button>
         </div>
       </form>

@@ -1,4 +1,4 @@
-# The image only COPYs app/ (deps come from the registry), so keep everything
+# The image only COPYs app/, skills/, pyproject.toml and uv.lock, so keep everything
 # else out of the build context for faster, leaner builds.
 .git
 .gitignore
@@ -6,6 +6,7 @@
 __pycache__
 *.pyc
 .ruff_cache
+.agents
 .claude
 .playwright-mcp
 data
@@ -19,9 +20,8 @@ dist
 
 # Dev/runtime client, deploy config, and docs aren't part of the server image.
 client
-dynamic
 docs
-Caddyfile
+tests
 docker-compose*.yml
 Dockerfile*
 *.md
